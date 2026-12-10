@@ -268,7 +268,7 @@ def find_step(
         case False{}:
           match g:
             case True{}:
-              %M3.order_eq(L.Live.id(x), id, EQ{}, ee)
+              %M3.eq_true(L.Live.id(x), id, ee)
                 : {None{} == D1.first(_, L.Live.of(rest)) : Maybe<&2, R.Record>}
               Equal.sym(Maybe<&2, R.Record>, D1.first(L.Live.id(x), L.Live.of(rest)), None{},
                 first_none(L.Live.id(x), rest, eh))

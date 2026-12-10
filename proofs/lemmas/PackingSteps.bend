@@ -195,9 +195,15 @@ def order_refl(a):
 
 # a text equals itself
 def eq_refl(+a: String) -> {String.eq(a, a) == True{} : Bool}:
-  %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, order_refl(a))
-    : {Cmp.is_eq(_) == True{} : Bool}
-  {==}
+  match a:
+    case SNil{}:
+      {==}
+    case SCon{Chr{x}, +t}:
+      match x:
+        case U32{+w}:
+          %Equal.sym(Cmp, Word.cmp(32n, w, w), EQ{}, word_refl(32n, w))
+            : {String.eq.go(t, t, Cmp.is_eq(_)) == True{} : Bool}
+          eq_refl(t)
 
 # every excerpt of xs has timestamp t
 def at_time(-t: String, xs: List<&2, E.Ex>) -> Data:

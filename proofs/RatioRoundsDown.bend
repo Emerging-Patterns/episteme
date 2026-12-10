@@ -15,8 +15,8 @@ law divmod_go:
   for +r: Nat
   for +k: Nat
   for +e: {Nat.add(m, r) == k : Nat}
-  {Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)), 1n+k),
-      Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)))
+  {Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(n, m, d, r)), 1n+k),
+      Nat.mod.go(Nat.divmod.go(n, m, d, r)))
     == Nat.add(n, Nat.add(Nat.mul(d, 1n+k), r)) : Nat}
 
 def divmod_go(n, m, d, r, k, e):
@@ -28,8 +28,8 @@ def divmod_go(n, m, d, r, k, e):
         case 0n:
           +dd = Nat.mul(d, 1n+k)
           Equal.trans(Nat,
-            Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n)), 1n+k),
-              Pair.snd(Nat, Nat, Nat.divmod.go(np, r, 1n+d, 0n))),
+            Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(np, r, 1n+d, 0n)), 1n+k),
+              Nat.mod.go(Nat.divmod.go(np, r, 1n+d, 0n))),
             Nat.add(np, Nat.add(1n+Nat.add(k, dd), 0n)),
             1n+Nat.add(np, Nat.add(dd, r)),
             divmod_go(np, r, 1n+d, 0n, k, Equal.trans(Nat, Nat.add(r, 0n), r, k, M1.add_zero_r(r), e)),
@@ -48,8 +48,8 @@ def divmod_go(n, m, d, r, k, e):
         case 1n+mp:
           +dd = Nat.mul(d, 1n+k)
           Equal.trans(Nat,
-            Nat.add(Nat.mul(Pair.fst(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r)), 1n+k),
-              Pair.snd(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r))),
+            Nat.add(Nat.mul(Nat.div.go(Nat.divmod.go(np, mp, d, 1n+r)), 1n+k),
+              Nat.mod.go(Nat.divmod.go(np, mp, d, 1n+r))),
             Nat.add(np, Nat.add(dd, 1n+r)),
             1n+Nat.add(np, Nat.add(dd, r)),
             divmod_go(np, mp, d, 1n+r, k,
@@ -61,8 +61,8 @@ def divmod_go(n, m, d, r, k, e):
               M1.add_succ_r(np, Nat.add(dd, r))))
 
 def Laws.ratio_div(num, k):
-  +qq = Pair.fst(Nat, Nat, Nat.divmod.go(num, k, 0n, 0n))
-  +rr = Pair.snd(Nat, Nat, Nat.divmod.go(num, k, 0n, 0n))
+  +qq = Nat.div.go(Nat.divmod.go(num, k, 0n, 0n))
+  +rr = Nat.mod.go(Nat.divmod.go(num, k, 0n, 0n))
   %Equal.trans(Nat, Nat.add(Nat.mul(qq, 1n+k), rr), Nat.add(num, 0n), num,
     divmod_go(num, k, 0n, 0n, k, M1.add_zero_r(k)), M1.add_zero_r(num))
     : {Nat.is_le(Nat.mul(qq, 1n+k), _) == True{} : Bool}

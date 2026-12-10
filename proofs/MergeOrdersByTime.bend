@@ -155,7 +155,20 @@ def sort_rising(ys):
 
 # texts String.eq calls equal are equal
 def eq_same(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
-  M7.str_eq(a, b, M7.cmp_eq(String.order(a, b), e))
+  M7.eq_true(a, b, e)
+
+# when a is above b, the walk in order from b to a is not equal
+def above_ne.order(
+  +a: String,
+  +b: String,
+  eg: {String.is_le(a, b) == False{} : Bool}
+) -> {Cmp.is_eq(String.order.go(b, a, EQ{})) == False{} : Bool}:
+  %Equal.sym(Cmp, String.order.go(b, a, EQ{}),
+    M7.cflip(String.order.go(a, b, EQ{})), M7.order_flip(a, b, EQ{}))
+    : {Cmp.is_eq(_) == False{} : Bool}
+  %Equal.sym(Cmp, String.order(a, b), GT{}, le_gt(String.order(a, b), eg))
+    : {Cmp.is_eq(M7.cflip(_)) == False{} : Bool}
+  {==}
 
 # when a is above b and a equals t, b does not equal t
 def above_ne(
@@ -165,13 +178,11 @@ def above_ne(
   eg: {String.is_le(a, b) == False{} : Bool},
   ea: {String.eq(a, t) == True{} : Bool}
 ) -> {String.eq(b, t) == False{} : Bool}:
-  %eq_same(a, t, ea) : {String.eq(b, _) == False{} : Bool}
-  %Equal.sym(Cmp, String.order.go(b, a, EQ{}),
-    M7.cflip(String.order.go(a, b, EQ{})), M7.order_flip(a, b, EQ{}))
-    : {Cmp.is_eq(_) == False{} : Bool}
-  %Equal.sym(Cmp, String.order(a, b), GT{}, le_gt(String.order(a, b), eg))
-    : {Cmp.is_eq(M7.cflip(_)) == False{} : Bool}
-  {==}
+  Equal.trans(Bool, String.eq(b, t), String.eq(b, a), False{},
+    Equal.cong(String, Bool, z => String.eq(b, z), t, a,
+      Equal.sym(String, a, t, eq_same(a, t, ea))),
+    Equal.trans(Bool, String.eq(b, a), Cmp.is_eq(String.order.go(b, a, EQ{})), False{},
+      M7.str_eq_order(b, a), above_ne.order(a, b, eg)))
 
 # two filter puts swap when they do not both keep
 def put_swap(
@@ -617,12 +628,23 @@ def is_eq_flip(c: Cmp) -> {Cmp.is_eq(c) == Cmp.is_eq(M7.cflip(c)) : Bool}:
     case GT{}:
       {==}
 
-# String.eq is symmetric
-def eq_sym(+a: String, +b: String) -> {String.eq(a, b) == String.eq(b, a) : Bool}:
+# the walk in order, read as a bit, is symmetric
+def eq_sym.order(
+  +a: String,
+  +b: String
+) -> {Cmp.is_eq(String.order.go(a, b, EQ{})) == Cmp.is_eq(String.order.go(b, a, EQ{})) : Bool}:
   %Equal.sym(Cmp, String.order.go(b, a, EQ{}),
     M7.cflip(String.order.go(a, b, EQ{})), M7.order_flip(a, b, EQ{}))
     : {Cmp.is_eq(String.order.go(a, b, EQ{})) == Cmp.is_eq(_) : Bool}
   is_eq_flip(String.order.go(a, b, EQ{}))
+
+# String.eq is symmetric
+def eq_sym(+a: String, +b: String) -> {String.eq(a, b) == String.eq(b, a) : Bool}:
+  Equal.trans(Bool, String.eq(a, b), Cmp.is_eq(String.order.go(a, b, EQ{})), String.eq(b, a),
+    M7.str_eq_order(a, b),
+    Equal.trans(Bool, Cmp.is_eq(String.order.go(a, b, EQ{})), Cmp.is_eq(String.order.go(b, a, EQ{})), String.eq(b, a),
+      eq_sym.order(a, b),
+      Equal.sym(Bool, String.eq(b, a), Cmp.is_eq(String.order.go(b, a, EQ{})), M7.str_eq_order(b, a))))
 
 # move a Bool fact along an equation
 def bcast(-T: Bool -> Type, -x: Bool, -y: Bool, e: {x == y : Bool}, h: T(x)) -> T(y):
@@ -1446,18 +1468,45 @@ def le_ne_lt(
     case GT{}:
       Empty.absurd({False{} == True{} : Bool}, M1.clash(le))
 
+# a bit the walk in order reads as is the bit String.eq gives
+def eq_via(
+  +a: String,
+  +b: String,
+  x: Bool,
+  h: {Cmp.is_eq(String.order.go(a, b, EQ{})) == x : Bool}
+) -> {String.eq(a, b) == x : Bool}:
+  Equal.trans(Bool, String.eq(a, b), Cmp.is_eq(String.order.go(a, b, EQ{})), x,
+    M7.str_eq_order(a, b), h)
+
+# a bit String.eq gives is the bit the walk in order reads as
+def eq_back(
+  +a: String,
+  +b: String,
+  x: Bool,
+  h: {String.eq(a, b) == x : Bool}
+) -> {Cmp.is_eq(String.order.go(a, b, EQ{})) == x : Bool}:
+  Equal.trans(Bool, Cmp.is_eq(String.order.go(a, b, EQ{})), String.eq(a, b), x,
+    Equal.sym(Bool, String.eq(a, b), Cmp.is_eq(String.order.go(a, b, EQ{})), M7.str_eq_order(a, b)), h)
+
 # a text below another is not equal to it, seen from the other side
-def lt_ne(
+def lt_ne.order(
   +a: String,
   +b: String,
   e: {String.is_lt(a, b) == True{} : Bool}
-) -> {String.eq(b, a) == False{} : Bool}:
+) -> {Cmp.is_eq(String.order.go(b, a, EQ{})) == False{} : Bool}:
   %Equal.sym(Cmp, String.order.go(b, a, EQ{}),
     M7.cflip(String.order.go(a, b, EQ{})), M7.order_flip(a, b, EQ{}))
     : {Cmp.is_eq(_) == False{} : Bool}
   %Equal.sym(Cmp, String.order(a, b), LT{}, cmp_lt(String.order(a, b), e))
     : {Cmp.is_eq(M7.cflip(_)) == False{} : Bool}
   {==}
+
+def lt_ne(
+  +a: String,
+  +b: String,
+  e: {String.is_lt(a, b) == True{} : Bool}
+) -> {String.eq(b, a) == False{} : Bool}:
+  eq_via(b, a, False{}, lt_ne.order(a, b, e))
 
 # a text is at most itself
 def le_refl(+a: String) -> {String.is_le(a, a) == True{} : Bool}:
@@ -1599,7 +1648,7 @@ def group_ok.at(
         %h0 : {String.is_le(D2.ex.ts(cur), _) == True{} : Bool}
         le) : {String.is_le(kx, t) == True{} : Bool}}
       (M6.and_tt(String.is_lt(kx, t), D2.ascending.from(keys(more), t),
-        le_ne_lt(String.order(kx, t), lek, eb), ha),
+        le_ne_lt(String.order(kx, t), lek, eq_back(kx, t, False{}, eb)), ha),
         ((Equal.sym(String, kx, D2.ex.ts(cur), M6.ts_eq(cur)), Unit{}),
           ((h0, h1), hk)))
 

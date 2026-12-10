@@ -136,18 +136,27 @@ def pif_front(
     case False{}:
       {==}
 
-# a text below another is not equal to it
-def gt_ne(
+# a text below another is not equal to it, as the walk in order reads it
+def gt_ne.order(
   +a: String,
   +y: String,
   e: {String.order(a, y) == GT{} : Cmp}
-) -> {String.eq(y, a) == False{} : Bool}:
+) -> {Cmp.is_eq(String.order.go(y, a, EQ{})) == False{} : Bool}:
   %Equal.sym(Cmp, String.order.go(y, a, EQ{}),
     M2.cflip(String.order.go(a, y, EQ{})), M2.order_flip(a, y, EQ{}))
     : {Cmp.is_eq(_) == False{} : Bool}
   %Equal.sym(Cmp, String.order(a, y), GT{}, e)
     : {Cmp.is_eq(M2.cflip(_)) == False{} : Bool}
   {==}
+
+# a text below another is not equal to it
+def gt_ne(
+  +a: String,
+  +y: String,
+  e: {String.order(a, y) == GT{} : Cmp}
+) -> {String.eq(y, a) == False{} : Bool}:
+  Equal.trans(Bool, String.eq(y, a), Cmp.is_eq(String.order.go(y, a, EQ{})), False{},
+    M2.str_eq_order(y, a), gt_ne.order(a, y, e))
 
 # past a part of a source below rec's, by whether rec is of src
 def put_gt.at(
@@ -166,7 +175,7 @@ def put_gt.at(
     case False{}:
       {==}
     case True{}:
-      %M2.order_eq(t, src, EQ{}, eb)
+      %M2.eq_true(t, src, eb)
         : {S.Shard.part.if(String.eq(g, _), grs, rec <> rest)
           == rec <> S.Shard.part.if(String.eq(g, _), grs, rest) : List<&2, R.Record>}
       %Equal.sym(Bool, String.eq(g, t), False{}, gt_ne(t, g, e))

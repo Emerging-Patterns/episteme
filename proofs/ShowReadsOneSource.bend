@@ -150,7 +150,7 @@ def find_app_step(c, hf, i, x, rest, f, ec, ef, ih):
         (%ef
           : {L.Live.has(L.Live.id(x), List.append(&2, R.Record, rest, f))
             == Bool.or(L.Live.has(L.Live.id(x), rest), _) : Bool};
-          %M3.order_eq(L.Live.id(x), i, EQ{}, ec)
+          %M3.eq_true(L.Live.id(x), i, ec)
             : {L.Live.has(L.Live.id(x), List.append(&2, R.Record, rest, f))
               == Bool.or(L.Live.has(L.Live.id(x), rest), L.Live.has(_, f)) : Bool};
           M2.has_app(L.Live.id(x), rest, f)),
