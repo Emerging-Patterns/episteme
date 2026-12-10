@@ -232,7 +232,7 @@ def has_one(
           et
         case Some{+y}:
           %Equal.sym(String, L.Live.id(y), L.Live.id(r),
-            M3.order_eq(L.Live.id(y), L.Live.id(r), EQ{}, nf))
+            M3.eq_true(L.Live.id(y), L.Live.id(r), nf))
             : {Bool.or(String.eq(_, i), L.Live.has(i, t)) == False{} : Bool}
           %Equal.sym(Bool, String.eq(L.Live.id(r), i), False{}, e)
             : {Bool.or(_, L.Live.has(i, t)) == False{} : Bool}
@@ -424,7 +424,7 @@ def distinct_one(
           dt
         case Some{+y}:
           %Equal.sym(String, L.Live.id(y), L.Live.id(r),
-            M3.order_eq(L.Live.id(y), L.Live.id(r), EQ{}, nf))
+            M3.eq_true(L.Live.id(y), L.Live.id(r), nf))
             : {Bool.and(Bool.not(L.Live.has(_, t)), D1.distinct(t)) == True{} : Bool}
           %Equal.sym(Bool, L.Live.has(L.Live.id(r), t), False{}, et)
             : {Bool.and(Bool.not(_), D1.distinct(t)) == True{} : Bool}
@@ -525,7 +525,7 @@ def first_one_miss(
           {==}
         case Some{+y}:
           %Equal.sym(String, L.Live.id(y), L.Live.id(r),
-            M3.order_eq(L.Live.id(y), L.Live.id(r), EQ{}, nf))
+            M3.eq_true(L.Live.id(y), L.Live.id(r), nf))
             : {D1.first.if(String.eq(_, i), y, D1.first(i, t)) == D1.first(i, t) : Maybe<&2, R.Record>}
           %Equal.sym(Bool, String.eq(L.Live.id(r), i), False{}, e)
             : {D1.first.if(_, y, D1.first(i, t)) == D1.first(i, t) : Maybe<&2, R.Record>}
@@ -550,7 +550,7 @@ def first_less_other.go(
           == D1.first.if(String.eq(L.Live.id(z), i), z, _) : Maybe<&2, R.Record>}
       {==}
     case True{}:
-      %Equal.sym(String, L.Live.id(z), j, M3.order_eq(L.Live.id(z), j, EQ{}, ec))
+      %Equal.sym(String, L.Live.id(z), j, M3.eq_true(L.Live.id(z), j, ec))
         : {D1.first(i, L.Live.less(j, t)) == D1.first.if(String.eq(_, i), z, D1.first(i, t))
           : Maybe<&2, R.Record>}
       %Equal.sym(Bool, String.eq(j, i), False{}, e)
@@ -685,13 +685,13 @@ def current_step(c, i, r, rest, zs, ys, ec, ih):
         : {D1.first(i, _)
           == Bool.pick(Maybe<&2, R.Record>, L.Live.has(i, ys), L.Live.find(i, ys), Some{r})
           : Maybe<&2, R.Record>}
-      %Equal.sym(String, L.Live.id(r), i, M3.order_eq(L.Live.id(r), i, EQ{}, ec))
+      %Equal.sym(String, L.Live.id(r), i, M3.eq_true(L.Live.id(r), i, ec))
         : {D1.first(i, L.Live.kept.one(L.Live.has(_, ys), r, L.Live.find(_, ys), t))
           == Bool.pick(Maybe<&2, R.Record>, L.Live.has(i, ys), L.Live.find(i, ys), Some{r})
           : Maybe<&2, R.Record>}
       first_one_hit(i, L.Live.has(i, ys), r, L.Live.find(i, ys), t, L.Live.has(i, rest),
         D1.first(i, rest), D1.first(i, L.Live.less(L.Live.id(r), zs)), ec, find_named(i, ys), ih,
-        (%Equal.sym(String, L.Live.id(r), i, M3.order_eq(L.Live.id(r), i, EQ{}, ec))
+        (%Equal.sym(String, L.Live.id(r), i, M3.eq_true(L.Live.id(r), i, ec))
           : {D1.first(i, L.Live.less(_, zs)) == None{} : Maybe<&2, R.Record>};
           first_lacks(i, L.Live.less(i, zs), has_less_same(i, zs))))
 

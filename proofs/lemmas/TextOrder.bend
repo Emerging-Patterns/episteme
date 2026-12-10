@@ -343,10 +343,84 @@ def mem_insert(ys, x, a):
       mem_insert.at(String.order(a, y), x, a, y, rest, S.Shard.insert(rest, a),
         {==}, mem_insert(rest, x, a))
 
+# the walk of two tails after a first pair of chars compared as c: String.eq
+# goes on only when that comparison read as equal, and then as the tails'
+# walk does
+law str_eq_order.go:
+  for +t1: String
+  for +t2: String
+  for c: Cmp
+  for ih: {String.eq(t1, t2) == Cmp.is_eq(String.order.go(t1, t2, EQ{})) : Bool}
+  {String.eq.go(t1, t2, Cmp.is_eq(c)) == Cmp.is_eq(String.order.go(t1, t2, c)) : Bool}
+
+def str_eq_order.go(t1, t2, c, ih):
+  match t1 t2:
+    case SNil{} SNil{}:
+      match c:
+        case LT{}:
+          {==}
+        case EQ{}:
+          ih
+        case GT{}:
+          {==}
+    case SNil{} SCon{Chr{_y}, _t}:
+      match c:
+        case LT{}:
+          {==}
+        case EQ{}:
+          ih
+        case GT{}:
+          {==}
+    case SCon{Chr{_x}, _t} SNil{}:
+      match c:
+        case LT{}:
+          {==}
+        case EQ{}:
+          ih
+        case GT{}:
+          {==}
+    case SCon{Chr{_x}, _r1} SCon{Chr{_y}, _r2}:
+      match c:
+        case LT{}:
+          {==}
+        case EQ{}:
+          ih
+        case GT{}:
+          {==}
+
+# String.eq is the walk in order read as a bit
+law str_eq_order:
+  for +a: String
+  for +b: String
+  {String.eq(a, b) == Cmp.is_eq(String.order.go(a, b, EQ{})) : Bool}
+
+def str_eq_order(a, b):
+  match a b:
+    case SNil{} SNil{}:
+      {==}
+    case SNil{} SCon{Chr{_y}, _t}:
+      {==}
+    case SCon{Chr{_x}, _t} SNil{}:
+      {==}
+    case SCon{Chr{+x}, +t1} SCon{Chr{+y}, +t2}:
+      str_eq_order.go(t1, t2, U32.cmp(x, y), str_eq_order(t1, t2))
+
+# texts String.eq calls equal are equal
+def eq_true(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
+  order_eq(a, b, EQ{},
+    Equal.trans(Bool, Cmp.is_eq(String.order.go(a, b, EQ{})), String.eq(a, b), True{},
+      Equal.sym(Bool, String.eq(a, b), Cmp.is_eq(String.order.go(a, b, EQ{})), str_eq_order(a, b)), e))
+
 # a code point the one-code-point text k is equal to is k's code point
-def chr_eq(c: Char, +k: Char, e: {S.Shard.is(c, SCon{k, SNil{}}) == True{} : Bool}) -> {c == k : Char}:
+def chr_eq(+c: Char, +k: Char, e: {S.Shard.is(c, SCon{k, SNil{}}) == True{} : Bool}) -> {c == k : Char}:
   Equal.cong(String, Char, s => M1.hd(s, c), SCon{c, SNil{}}, SCon{k, SNil{}},
-    order_eq(SCon{c, SNil{}}, SCon{k, SNil{}}, EQ{}, e))
+    order_eq(SCon{c, SNil{}}, SCon{k, SNil{}}, EQ{},
+      Equal.trans(Bool, Cmp.is_eq(String.order.go(SCon{c, SNil{}}, SCon{k, SNil{}}, EQ{})),
+        String.eq(SCon{c, SNil{}}, SCon{k, SNil{}}), True{},
+        Equal.sym(Bool, String.eq(SCon{c, SNil{}}, SCon{k, SNil{}}),
+          Cmp.is_eq(String.order.go(SCon{c, SNil{}}, SCon{k, SNil{}}, EQ{})),
+          str_eq_order(SCon{c, SNil{}}, SCon{k, SNil{}})),
+        e)))
 
 # a code point's directory name reads back as it, ahead of the rest's
 def round_ch(

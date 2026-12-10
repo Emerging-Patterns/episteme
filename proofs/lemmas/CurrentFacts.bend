@@ -154,7 +154,7 @@ def eq_sym_false.go(
       {==}
     case True{}:
       Equal.trans(Bool, True{}, String.eq(b, a), False{},
-        (%Equal.sym(String, a, b, M3.order_eq(a, b, EQ{}, ec))
+        (%Equal.sym(String, a, b, M3.eq_true(a, b, ec))
           : {True{} == String.eq(b, _) : Bool};
           Equal.sym(Bool, String.eq(b, b), True{}, M2.eq_refl(b))),
         e)
