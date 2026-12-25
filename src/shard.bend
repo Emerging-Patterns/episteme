@@ -224,11 +224,9 @@ def Shard.insert(ys: List<&2, String>, +src: String) -> List<&2, String>:
 
 # an item's source
 def Shard.source(it: Item) -> String:
-  match it:
-    case Item{rec, _from, _upto}:
-      match rec:
-        case R.Record{_id, _ts, source, _author, _thread, _parent, _paras, _ptr}:
-          source
+  Item{rec, _from, _upto} = it
+  R.Record{_id, _ts, source, _author, _thread, _parent, _paras, _ptr} = rec
+  source
 
 # the sorted distinct sources of items
 def Shard.sources(its: List<&2, Item>) -> List<&2, String>:

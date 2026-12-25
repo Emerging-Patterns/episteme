@@ -215,9 +215,9 @@ def Gold.found(row: Bool, +st: U32, id: String) -> IO(Chunk):
 def Gold.chunk(+st: U32, +id: String) -> IO(Chunk):
   do IO<Chunk>:
     r0 : Result<&1, &1, U32 & String, Unit> <- Sql.stmt.reset(st)
-    _u0 : Unit <- Gold.ok(Unit, r0, "reset")
+    Gold.ok(Unit, r0, "reset")
     r1 : Result<&1, &1, U32 & String, Unit> <- Sql.stmt.bind.text(st, 1, id)
-    _u1 : Unit <- Gold.ok(Unit, r1, "bind")
+    Gold.ok(Unit, r1, "bind")
     r2 : Result<&1, &1, U32 & String, Bool> <- Sql.stmt.step(st)
     row : Bool <- Gold.ok(Bool, r2, "step")
     Gold.found(row, st, id)
@@ -269,13 +269,11 @@ def Gold.spans(+corpus: String, cs: List<&2, Chunk>) -> List<&2, Value.Json>:
 
 # a question's line: id, question, the corpus filter, gold spans, answer
 def Gold.line(+corpus: String, got: Got) -> String:
-  match got:
-    case Got{q, cs}:
-      match q:
-        case Q{id, question, answer, _chunks}:
-          Json.print(Json.obj([("id", Json.str(id)), ("question", Json.str(question)),
-            ("filter", Json.arr([Json.str("book:" ++ corpus ++ "/")])),
-            ("gold", Json.arr(Gold.spans(corpus, cs))), ("answer", Json.str(answer))]))
+  Got{q, cs} = got
+  Q{id, question, answer, _chunks} = q
+  Json.print(Json.obj([("id", Json.str(id)), ("question", Json.str(question)),
+    ("filter", Json.arr([Json.str("book:" ++ corpus ++ "/")])),
+    ("gold", Json.arr(Gold.spans(corpus, cs))), ("answer", Json.str(answer))]))
 
 # every question's line
 def Gold.lines(+corpus: String, gs: List<&2, Got>) -> String:
@@ -330,9 +328,9 @@ def Gold.lookup(+db: U32, qs: List<&2, Q>) -> IO(List<&2, Got>):
     +st : U32 <- Gold.ok(U32, r0, "prepare")
     gs : List<&2, Got> <- Gold.each(st, qs)
     r1 : Result<&1, &1, U32 & String, Unit> <- Sql.stmt.finalize(st)
-    _u1 : Unit <- Gold.ok(Unit, r1, "finalize")
+    Gold.ok(Unit, r1, "finalize")
     r2 : Result<&1, &1, U32 & String, Unit> <- Sql.db.close(db)
-    _u2 : Unit <- Gold.ok(Unit, r2, "close")
+    Gold.ok(Unit, r2, "close")
     return gs
 
 # nothing when the listing of dir holds index.sqlite, else stop, so a wrong
