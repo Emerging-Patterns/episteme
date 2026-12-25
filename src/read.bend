@@ -190,7 +190,7 @@ def Read.num(+tm: Value.Json, key: String) -> U32:
 def Read.flat(chr: Char) -> Char:
   match chr:
     case Chr{+code}:
-      Bool.pick(Char, Bool.or(U32.is_eq(code, 10), U32.is_eq(code, 13)), Chr{32}, Chr{code})
+      Bool.pick(Char, Bool.or(U32.is_eq(code, 10), U32.is_eq(code, 13)), ' ', Chr{code})
 
 # at most n code points of a text on one line, "..." when it was longer
 def Read.clip.go(str: String, cnt: Nat) -> String:
@@ -792,13 +792,11 @@ def Read.to_json(rd: Read, +names: List<&2, Name>) -> Value.Json:
 # an excerpt as JSON: its record's id, source, ts and author, and its
 # paragraphs as [n, start, end, text]
 def Read.ex_json(ex: E.Ex) -> Value.Json:
-  match ex:
-    case E.Ex{rec, paras}:
-      match rec:
-        case R.Record{id, ts, source, author, _thread, _parent, _rps, _ptr}:
-          Json.obj([("id", Json.str(id)), ("source", Json.str(source)),
-            ("ts", Json.str(ts)), ("author", Json.str(author)),
-            ("paras", Json.arr(R.Record.paras(paras)))])
+  E.Ex{rec, paras} = ex
+  R.Record{id, ts, source, author, _thread, _parent, _rps, _ptr} = rec
+  Json.obj([("id", Json.str(id)), ("source", Json.str(source)),
+    ("ts", Json.str(ts)), ("author", Json.str(author)),
+    ("paras", Json.arr(R.Record.paras(paras)))])
 
 # excerpts as JSON
 def Read.exs.json(xs: List<&2, E.Ex>) -> List<&2, Value.Json>:

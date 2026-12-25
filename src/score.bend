@@ -145,11 +145,9 @@ def Score.prompt(rs: List<&2, Rd.Read>) -> Nat & Nat:
 
 # a row with its prompt tokens and milliseconds
 def Score.row.of(row: Row, tot: Nat & Nat) -> Row:
-  match row:
-    case Row{id, hit, gold, chars, unknown, failed, ms, _pn, _pm, cover, span}:
-      match tot:
-        case (pn, pm):
-          Row{id, hit, gold, chars, unknown, failed, ms, pn, pm, cover, span}
+  Row{id, hit, gold, chars, unknown, failed, ms, _pn, _pm, cover, span} = row
+  (pn, pm) = tot
+  Row{id, hit, gold, chars, unknown, failed, ms, pn, pm, cover, span}
 
 # a question's row from its gold spans, its merged excerpts, its reads, its
 # unknown labels and its wall milliseconds
@@ -228,13 +226,11 @@ def Score.p50(ns: List<&2, Nat>) -> Nat:
 
 # a row's counts added to a total, one more question
 def Score.add(row: Row, tot: Total) -> Total:
-  match row:
-    case Row{_id, hit, gold, chars, unknown, failed, _ms, pn, pm, cover, span}:
-      match tot:
-        case Total{q, th, tg, tc, tu, tf, p50, mx, tpn, tpm, tcv, tsp}:
-          Total{1n+q, Nat.add(hit, th), Nat.add(gold, tg), Nat.add(chars, tc),
-            Nat.add(unknown, tu), Nat.add(failed, tf), p50, mx,
-            Nat.add(pn, tpn), Nat.add(pm, tpm), Nat.add(cover, tcv), Nat.add(span, tsp)}
+  Row{_id, hit, gold, chars, unknown, failed, _ms, pn, pm, cover, span} = row
+  Total{q, th, tg, tc, tu, tf, p50, mx, tpn, tpm, tcv, tsp} = tot
+  Total{1n+q, Nat.add(hit, th), Nat.add(gold, tg), Nat.add(chars, tc),
+    Nat.add(unknown, tu), Nat.add(failed, tf), p50, mx,
+    Nat.add(pn, tpn), Nat.add(pm, tpm), Nat.add(cover, tcv), Nat.add(span, tsp)}
 
 # the rows' counts added up: questions, gold recalled, gold, characters,
 # unknown labels, failed shards, prompt tokens and milliseconds

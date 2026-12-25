@@ -180,8 +180,7 @@ entry = "main.bend"
 [tools]
 [tools.bolt]
 git = "https://github.com/Emerging-Patterns/bolt"
-rev = "1290c9f0708031ce7678bff7b020df50d9d7d570"
-tag = "v1.67.0"
+rev = "8a379c52f1c5ef8ba345b88dda2b2b055ca6f44e"
+tag = "v1.88.0"
 root = "."
-narHash = "sha256-CYrSS0HoU4VEiagnoTbf7oLj6hRTzs6IvPFDAFIxdo0="
-entry = "main.bend"
+narHash = "sha256-WOSI2uJAS/v9yT9NQRHHbK+3xSx8me2UA4Mg9Ly9e8g="
