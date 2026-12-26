@@ -62,9 +62,9 @@ import ./src/tool.bend as T
 import ./src/cli.bend as Cl
 import ezjson@1.5.0.0/main.bend as Json
 import ezjson@1.5.0.0/src/value.bend as Value
-import ezmcp@0.5.0.0/main.bend as Mcp
-import ezmcp@0.5.0.0/src/rpc.bend as Rpc
-import ezmcp@0.5.0.0/src/server.bend as Server
+import ezmcp@0.6.0.0/main.bend as Mcp
+import ezmcp@0.6.0.0/src/rpc.bend as Rpc
+import ezmcp@0.6.0.0/src/server.bend as Server
 import ezsys@0.2.0.0/main.bend as Sys
 import shake@0.9.0.0/main.bend as Shake
 
