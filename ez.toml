@@ -9,13 +9,13 @@ hub = "yaml-for-bend@0.1.1.0"
 [deps.ezjson]
 hub = "ezjson@1.5.0.0"
 [deps.ezhttp]
-hub = "ezhttp@0.26.0.0"
+hub = "ezhttp@0.29.0.0"
 [deps.ezsys]
 hub = "ezsys@0.2.0.0"
 [deps.shake]
 hub = "shake@0.9.0.0"
 [deps.ezmcp]
-hub = "ezmcp@0.5.0.0"
+hub = "ezmcp@0.6.0.0"
 [tools]
 [tools.bolt]
 git = "https://github.com/Emerging-Patterns/bolt"
