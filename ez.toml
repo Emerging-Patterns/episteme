@@ -18,5 +18,4 @@ hub = "ezmcp@0.8.0.0"
 hub = "ezhttp@0.32.0.0"
 [tools]
 [tools.bolt]
-git = "https://github.com/Emerging-Patterns/bolt"
-tag = "v1.88.0"
+hub = "bolt@1.90.0.0"
