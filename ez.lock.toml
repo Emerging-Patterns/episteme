@@ -102,6 +102,16 @@ LICENSE = "309f5aae946e4db157750e002fb179a74ed0fe27fce09a7be68a6977b14f205f"
 "src/args.bend" = "f71b842ef08f459e059e782fb8420fb333b1edb82471a794d3819d391b36e2f8"
 "src/check.bend" = "a2525cc16e43de9f79860ef3b7d10774c10f76ace082651c1a17bfd979b161b5"
 "src/cli.bend" = "640cee194e479152e907f8bde44746750c26e32cfe0310660be1f0a8b46c1da8"
+[packages.0x6a057625d5b48916a11899ff12dc8f27]
+[packages.0x6a057625d5b48916a11899ff12dc8f27.source]
+kind = "hub"
+[packages.0x6a057625d5b48916a11899ff12dc8f27.files]
+LICENSE = "309f5aae946e4db157750e002fb179a74ed0fe27fce09a7be68a6977b14f205f"
+"README.md" = "946baadacfe323fac3d8e3718e68745476e5c1ff0e60648ab85c4188d10507b9"
+"main.bend" = "9d91b5fbe0e6cf586261f9e787414397d8b7bfb5cb91bbda375aeb129a567685"
+"src/args.bend" = "f71b842ef08f459e059e782fb8420fb333b1edb82471a794d3819d391b36e2f8"
+"src/check.bend" = "a2525cc16e43de9f79860ef3b7d10774c10f76ace082651c1a17bfd979b161b5"
+"src/cli.bend" = "5b6e9d98f1a3a51e81dff325fd0f15fcce5bea88660556afd487e11d34568675"
 [packages.0x856d414a32087762da315b6efc605eaa]
 [packages.0x856d414a32087762da315b6efc605eaa.source]
 kind = "hub"
@@ -273,6 +283,7 @@ LICENSE = "309f5aae946e4db157750e002fb179a74ed0fe27fce09a7be68a6977b14f205f"
 "ezjson@1.5.0.0" = "0x597f8af3f77d8983aacfa076df42d235"
 "ezmcp@0.8.0.0" = "0x41692b074ddabe215572cab5a7a375f3"
 "ezsys@0.2.0.0" = "0xe28b074f0c4da17a66d68ce9fdacf4fc"
+"shake@0.10.0.0" = "0x6a057625d5b48916a11899ff12dc8f27"
 "shake@0.9.0.0" = "0x64697f57fea19681b5fa4f87014ce63d"
 [closures]
 "bolt@1.90.0.0" = "0x597f8af3f77d8983aacfa076df42d235 0x64697f57fea19681b5fa4f87014ce63d 0x8d1dda135238f8b80bfc267a5da345bf"
@@ -294,8 +305,8 @@ hash = "0xe28b074f0c4da17a66d68ce9fdacf4fc"
 hub = "ezsys@0.2.0.0"
 entry = "main.bend"
 [deps.shake]
-hash = "0x64697f57fea19681b5fa4f87014ce63d"
-hub = "shake@0.9.0.0"
+hash = "0x6a057625d5b48916a11899ff12dc8f27"
+hub = "shake@0.10.0.0"
 entry = "main.bend"
 [deps.ezmcp]
 hash = "0x41692b074ddabe215572cab5a7a375f3"
