@@ -20,7 +20,7 @@ Flakes see only files git tracks: `git add` a new file before `nix flake check`.
 ## Rules
 
 - **Proofs, not tests.** New behavior is a guarantee in its own `laws/<Name>.bend`, its prose on top and its quantified laws under it (laws need a binder: `for x: T`), proved in `proofs/<Name>.bend`; `LAWS.bend` and `PROOF.bend` only import them. Definitions several law files share go in `laws/defs/`, lemmas several proofs share in `proofs/lemmas/`. Break each new law once to see the gate catch it, then restore it.
-- **Spec first.** Law file (prose, then laws), then code. Agents write the law files. Any change to an existing law file's prose or laws (wording, or proved to trusted) goes to the maintainer first.
+- **Spec first.** Law file (prose, then laws), then code. Agents write the law files. An existing law may change when the change it is part of calls for it; name it in the PR. Never remove or weaken one for no good reason, or to make failing code pass.
 - **Pure core, thin IO.** Every decision is a pure function under `src/` that `LAWS.bend` can reach; IO (files, HTTP, git) only runs what the core decided.
 - **Trust dependency proofs.** Dependents cite a dependency's proved guarantees, its law files; never prove its internals.
 - **Never publish to the hub**, not even to test: no real `ez publish` or `bend --publish`. Push only what the maintainer asks to push.
