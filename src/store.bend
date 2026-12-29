@@ -786,6 +786,14 @@ def Store.src(chars: U32, src: String) -> IO(String):
     dir : String <- Store.dir(chars)
     return dir ++ "/" ++ S.Shard.dir(src)
 
+# whether a source has shards of a size: the `sizes` its last batch left
+def Store.packed(chars: U32, src: String) -> IO(Bool):
+  do IO<Bool>:
+    dir : String <- Store.src(chars, src)
+    +path : String = dir ++ "/sizes"
+    res : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    Store.there.of(res, path)
+
 # the "covered" of a parsed covered.json, or 0
 def Store.mark.json(got: Maybe<&2, Value.Json>) -> U32:
   match got:
