@@ -11,12 +11,12 @@
 # second ingest refused, the lock removed after a failed one), ask (with
 # and without --since), its telemetry line and eval without readers, and
 # changes and removals (a changed record keeps its place), an id that is
-# none, records on a pipe, and ids that name no source, found by their notes
-# or without them, and by an ingest that has them again. Each ingest case ends
-# with no id twice in the log,
-# but the records', whose changes reuse ids, and
-# shards byte for byte as a reshard writes them. EPISTEME
-# names the binary (default bin/episteme, built with
+# none, records on a pipe, ids that name no source, found by their notes
+# or without them, and by an ingest that has them again, files of the store
+# that are there and can't be read, and many sources with few files allowed
+# to be open. Each ingest case ends with no id twice in the log, but the
+# records', whose changes reuse ids, and shards byte for byte as a reshard
+# writes them. EPISTEME names the binary (default bin/episteme, built with
 # `bend main.bend -o bin/episteme`).
 set -euo pipefail
 
@@ -783,5 +783,55 @@ sed -i 3d "$work/twice/ids/noted"
 [ "$(texts)" = '"The lamp is lit." "The door is shut." "The lamp is out." "The sill is wet." ' ] || fail "a record that came again without a removal: $(texts)"
 twice ingest --reshard > /dev/null
 [ "$(texts)" = '"The lamp is out." "The door is shut." "The sill is wet." ' ] || fail "a reshard of a record that came again: $(texts)"
+
+# a file or directory of the store that is there and can't be read is not
+# taken for one that is not there: each command does as before or stops with
+# its name, the store left as it was, and the ingest after one that stopped
+# gives what it would have
+shut=$work/shut; kept=$work/kept
+mkdir "$shut"; cp "$EPISTEME_HOME/config.json" "$shut/config.json"
+export EPISTEME_HOME=$shut
+"$bin" ingest records "$work/n.jsonl" > /dev/null
+{ say x1 chat:x 'The lamp.'; say x2 chat:x@y 'The door.'; } | "$bin" ingest records - > /dev/null
+cp -r "$shut" "$kept"
+{ say x3 chat:x 'The sill.'; say x4 chat:c 'The river.'; } > "$work/new.jsonl"
+say x1 chat:x 'The lamp changed.' > "$work/changed.jsonl"
+size=$(basename "$shut"/shards/*)
+# a command run with $file shut, its mode $1: $rc and what it says, which is
+# what it says of the store at $2 or that $file can't be read
+shut() {
+  local to=$1 whole=$2 want=0 mode; shift 2
+  EPISTEME_HOME=$whole "$bin" "$@" > "$work/want.txt" 2> /dev/null || want=$?
+  mode=$(stat -c %a "$shut/$file"); chmod "$to" "$shut/$file"
+  rc=0; "$bin" "$@" > "$work/out.txt" 2> "$work/err.txt" || rc=$?
+  chmod "$mode" "$shut/$file"
+  [ "$rc" = "$want" ] && cmp -s "$work/out.txt" "$work/want.txt" && return
+  [ "$rc" = 1 ] && grep -q "Permission denied: '[^']*$file" "$work/err.txt" \
+    || fail "$* with $file $to: exit $rc, $(cat "$work/out.txt" "$work/err.txt")"
+}
+for file in config.json "shards/$size" "shards/$size/covered.json" "shards/$size/chat:x" "shards/$size/chat:x/sizes" \
+  "shards/$size/chat:x/tail.json" "shards/$size/chat:c/00000001.json" ids ids/noted ids/7; do
+  for args in sources 'show x1' 'show chat:x@y' 'show n77'; do
+    shut 000 "$kept" $args
+    # one that opens and can't be listed
+    [ ! -d "$shut/$file" ] || shut 300 "$kept" $args
+  done
+  diff -r "$kept" "$shut" || fail "a read with $file shut changed the store"
+  for input in new changed; do
+    cp -r "$kept" "$work/good"
+    shut 000 "$work/good" ingest records "$work/$input.jsonl"
+    [ "$rc" = 0 ] || "$bin" ingest records "$work/$input.jsonl" > /dev/null 2>&1
+    diff -r -x repack "$work/good" "$shut" || fail "the store after an ingest of $input with $file shut"
+    rm -rf "$work/good" "$shut"; cp -r "$kept" "$shut"
+  done
+done
+
+# few files allowed to be open are enough, however many sources there are
+EPISTEME_HOME=$work/many
+seq 60 | while read -r i; do say "s$i" "note:$i" "Note $i."; done | "$bin" ingest records - > /dev/null 2>&1
+"$bin" sources > "$work/want.txt"
+[ "$(wc -l < "$work/want.txt")" = 61 ] || fail "sixty sources: $(cat "$work/want.txt")"
+(ulimit -n 24; "$bin" sources > "$work/out.txt" 2> "$work/err.txt") || fail "sources with 24 files: $(cat "$work/err.txt")"
+cmp "$work/out.txt" "$work/want.txt" || fail "sources with 24 files: $(cat "$work/out.txt")"
 
 echo "smoke: ok"
