@@ -114,6 +114,7 @@ import ./proofs/SourcesCountsEachSource.bend as PSourcesCountsEachSource
 import ./proofs/SourceSplitIsOnePass.bend as PSourceSplitIsOnePass
 import ./proofs/TelemetryLineOfARun.bend as PTelemetryLineOfARun
 import ./proofs/ToolQueryIsCliQuery.bend as PToolQueryIsCliQuery
+import ./proofs/ToolReadsEveryArgument.bend as PToolReadsEveryArgument
 import ./proofs/TotalsRowOfTwo.bend as PTotalsRowOfTwo
 import ./proofs/TotalSumsRows.bend as PTotalSumsRows
 import ./proofs/TouchingSpanNotRecalled.bend as PTouchingSpanNotRecalled

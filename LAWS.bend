@@ -37,7 +37,8 @@
 # trusted in the reader (`deploy/f2/`), not proved here: the laws constrain
 # labels, how ranks order what is printed, and the print budget, not that
 # the ranked order is the right one for the question,
-# laws/ToolQueryIsCliQuery.bend (the server's tool calls),
+# laws/ToolQueryIsCliQuery.bend and
+# laws/ToolReadsEveryArgument.bend (the server's tool calls),
 # laws/TelemetryLineOfARun.bend (telemetry),
 # laws/CliNamesItsCommands.bend (the command line, src/cli.bend), and
 # laws/HitsCountRecalled.bend and laws/CoverageAddsOverExcerpts.bend (the
@@ -161,6 +162,7 @@ import ./laws/SourcesCountsEachSource.bend as SourcesCountsEachSource
 import ./laws/SourceSplitIsOnePass.bend as SourceSplitIsOnePass
 import ./laws/TelemetryLineOfARun.bend as TelemetryLineOfARun
 import ./laws/ToolQueryIsCliQuery.bend as ToolQueryIsCliQuery
+import ./laws/ToolReadsEveryArgument.bend as ToolReadsEveryArgument
 import ./laws/TotalsRowOfTwo.bend as TotalsRowOfTwo
 import ./laws/TotalSumsRows.bend as TotalSumsRows
 import ./laws/TouchingSpanNotRecalled.bend as TouchingSpanNotRecalled

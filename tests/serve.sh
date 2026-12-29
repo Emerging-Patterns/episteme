@@ -2,7 +2,8 @@
 # `episteme serve` end to end on the synthetic fixture book: the tool table,
 # sources, show (a record, a missing one, and a commit whose patch is too
 # large to hold), ask refused without a filter
-# or a question and with a malformed since, a filter given as a string and
+# or a question, with an argument that does not read and with a malformed
+# since, a filter given as a string and
 # as an array read alike, and a pool with no healthy instance answered as a
 # tool error while the server keeps serving; then, with a reader that ranks
 # the run (tests/fixtures/ranker.py), the best ranked printed and all of it
@@ -104,6 +105,19 @@ out=$(call ask '{"question": "what"}')
 case "$out" in "True	a filter is required"*) ;; *) fail "ask without a filter: $out" ;; esac
 out=$(call ask '{"filter": "book:tiny/"}')
 [ "$out" = "True	ask needs a question" ] || fail "ask without a question: $out"
+
+# an argument that does not read refuses the call by name; one that is null
+# is as one not given
+unread() {
+  out=$(call ask "{\"question\": \"what\", \"filter\": \"book:tiny/\", $1}")
+  [ "$out" = "True	$2" ] || fail "ask with $1: $out"
+}
+unread '"author": ["Tiny"]' "ask takes a string as its author"
+unread '"since": 2026' "ask takes a string as its since"
+unread '"depth": [4000]' "ask takes a number as its depth"
+unread '"sinse": "2026-01-01"' "ask has no argument sinse; it has question, filter, since, author and depth"
+unread '"filter": ["book:tiny/", 7]' "ask takes a string or an array of strings as its filter"
+unread '"since": null, "author": null, "depth": null' "no reader instance is healthy"
 out=$(call ask '{"question": "what", "filter": "book:tiny/", "since": "soon"}')
 case "$out" in "True	--since takes"*) ;; *) fail "ask with a bad since: $out" ;; esac
 
