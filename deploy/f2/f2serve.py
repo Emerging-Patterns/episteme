@@ -68,7 +68,7 @@ shard-and-question pairs, a few hundred bytes each): the same question over
 the same shard text scores the same, so asked again it needs neither the
 shard's state nor a pass of the model, and a question asked each hour of a
 source that grows costs its new shards only. A run of one shard keeps its
-scores apart, its null being another (see wordnull). The server writes them
+scores apart, its null being another (see wordnulls). The server writes them
 to F2_SCORES when it is told to stop and every ten minutes they have changed,
 and reads them at its start, so a restart does not cost each standing
 question a cold read of every state; a file by another model, other nulls
@@ -520,15 +520,20 @@ class States:
         return kept(self.path(k))
 
     def load(self, k):
-        """k's packed state and the "N/A" score kept in it, from disk"""
+        """k's packed state and its word null from disk, the null None when
+        it was not made yet. Whoever reads the state reads both: a null read
+        by the passes' thread while this one reads the next state had the
+        two seek against each other, a third of a hard disk's time"""
         blob = open(self.path(k), "rb").read()
-        return blob, model.null(blob)
+        model.null(blob)  # a file that is no state is found out here
+        return blob, self.try_null(k)
 
     def stage(self, k):
         """k's packed state as the host holds it (from RAM, else read from
-        disk), its null, its ticket on the way to the GPU (f2pass lays it in
-        a pinned slab and sends it on a stream of its own, so the transfer
-        runs while the GPU scores other shards), and whether RAM had it"""
+        disk), its word null (None when not made yet), its ticket on the way
+        to the GPU (f2pass lays it in a pinned slab and sends it on a stream
+        of its own, so the transfer runs while the GPU scores other shards),
+        and whether RAM had it"""
         got = self.ram.get(k)
         blob, null = got[0] if got is not None else self.load(k)
         return blob, null, model.stage(blob), got is not None
@@ -539,7 +544,7 @@ class States:
         return self.reader.apply_async(self.stage, (k,))
 
     def try_null(self, k):
-        """k's word null from its file, or None when missing or unreadable"""
+        """k's word null from its file, or None when it was not made yet or cannot be read"""
         if WORDNULLS <= 0:
             return None
         try:
@@ -549,62 +554,36 @@ class States:
             pass
         return None
 
-    def wordnull(self, k, state, na, pool):
-        """the vector taken from k's scores: NULL times the mean score of
-        WORDNULLS nulls in the shape of a question, "What about <8 words>?",
-        the words drawn from pool (words of the run's shards) by a seed that
-        is the shard's key; kept in a file beside the state. With no words to
-        draw, or WORDNULLS 0, it is the "N/A" score na. The file is written
-        on the disk writer, so a cold remake of many nulls does not fsync on
-        the spinning disk under the GPU lock."""
-        if WORDNULLS <= 0:
-            return na
-        got = self.try_null(k)
-        if got is not None:
-            return got
-        words = pool() if pool is not None else []
-        if len(words) < 64:
-            return na
-        rnd = random.Random(k)
-        qs = ["What about " + " ".join(rnd.choice(words) for _ in range(8)) + "?" for _ in range(WORDNULLS)]
-        rows = roomy(lambda: model.tail([state], qs))[0]
-        wn = array.array("f", [NULL * sum(x) / len(rows) for x in zip(*rows)])
-        self.writer.apply_async(self.save_null, (k, wn))
-        return wn
-
     def wordnulls(self, need, pool):
-        """word nulls for several (k, state, na): each shard still draws its
-        own null questions from pool by its key (so a shared pass over every
-        question would waste work on the cross terms). Missing ones are
-        scored one shard at a time and written on the disk writer, so the
-        spinning disk's fsync is off the GPU lock. Answers {k: null}."""
-        out = {}
-        words = None
+        """word nulls for several (k, state, na): each the vector taken from
+        k's scores, NULL times the mean score of WORDNULLS nulls in the shape
+        of a question, "What about <8 words>?", the words drawn from pool
+        (words of the run's shards) by a seed that is the shard's key; kept
+        in a file beside the state and in the tiers. With no words to draw it
+        is the "N/A" score na. Each shard draws its own questions, so the
+        missing ones are scored a shard at a time (a shared pass over every
+        question would waste work on the cross terms); their files are
+        written on the disk writer, so that no fsync is waited for under the
+        GPU lock. Answers {k: null}."""
+        out, words = {}, None
         for k, state, na in need:
-            if WORDNULLS <= 0:
-                out[k] = na
-                continue
-            got = self.try_null(k)
-            if got is not None:
-                out[k] = got
-                continue
-            if words is None:
-                words = pool() if pool is not None else []
-            if len(words) < 64:
-                out[k] = na
-                continue
-            rnd = random.Random(k)
-            qs = ["What about " + " ".join(rnd.choice(words) for _ in range(8)) + "?" for _ in range(WORDNULLS)]
-            rows = roomy(lambda: model.tail([state], qs))[0]
-            wn = array.array("f", [NULL * sum(x) / len(rows) for x in zip(*rows)])
+            wn = self.try_null(k)
+            if wn is None:
+                if words is None:
+                    words = pool() if pool is not None else []
+                if len(words) < 64:
+                    out[k] = na
+                    continue
+                rnd = random.Random(k)
+                qs = ["What about " + " ".join(rnd.choice(words) for _ in range(8)) + "?" for _ in range(WORDNULLS)]
+                rows = roomy(lambda: model.tail([state], qs))[0]
+                wn = array.array("f", [NULL * sum(x) / len(rows) for x in zip(*rows)])
+                self.writer.apply_async(self.save_null, (k, wn))
             out[k] = wn
-            self.writer.apply_async(self.save_null, (k, wn))
-            if k in self.gpu:
-                st, size = self.gpu[k]
-                self.gpu[k] = ((st[0], wn), size)
-            if k in self.ram:
-                (blob, _old), size = self.ram[k]
-                self.ram[k] = ((blob, wn), size)
+            for tier in (self.gpu, self.ram):
+                if k in tier:
+                    (st, _old), size = tier[k]
+                    tier[k] = ((st, wn), size)
         return out
 
     def own(self, k, size, keep, among):
@@ -656,15 +635,14 @@ class States:
             # A word null remade under a new F2_TAIL (or missing after rewarm used
             # the state's "N/A") is not scored here: the pass collects them and
             # remakes a BATCH at a time (wordnulls), so a cold ask does not run
-            # one null pass and one fsync a shard under the GPU lock.
-            if WORDNULLS > 0 and (not had or self.try_null(k) is None):
-                got = self.try_null(k)
-                if got is not None:
-                    null = got
-                else:
-                    PENDING_WN.append((k, there, null))
-            self.n["ram" if had else "disk"] += 1
+            # one null pass and one fsync a shard under the GPU lock. RAM keeps
+            # None for it, the GPU's tier the "N/A" score that stands in
             st = (there, null)
+            if null is None:
+                st = (there, model.null(blob))
+                if WORDNULLS > 0:
+                    PENDING_WN.append((k,) + st)
+            self.n["ram" if had else "disk"] += 1
             if passing:
                 if RAM_BYTES > 0 and k not in self.ram:  # into RAM as a state leaving the GPU would go: over what the run does not read later
                     self.put_ram(k, (blob, null), len(blob), keep)
@@ -676,18 +654,14 @@ class States:
             na = roomy(lambda: model.scores(there, "N/A"))
             model.null(fresh, na)
             blob = bytes(fresh)
-            if WORDNULLS > 0:
-                got = self.try_null(k)
-                null = got if got is not None else na
-                if got is None:
-                    PENDING_WN.append((k, there, na))
-            else:
-                null = na
-            st, size = (there, null), there.size
+            null = self.try_null(k)
+            if null is None and WORDNULLS > 0:
+                PENDING_WN.append((k, there, na))
+            st, size = (there, null if null is not None else na), there.size
             self.n["prefill"] += 1
             self.slots.acquire()
             self.writer.apply_async(self.save, (k, blob))
-            self.spare(k, (blob, st[1]), len(blob))
+            self.spare(k, (blob, null), len(blob))
         self.put_gpu(k, st, size, keep)
         self.used[k] = run
         return st
@@ -844,10 +818,7 @@ def rewarm(keys):
         if k in STATES.ram or k in STATES.gpu or not kept(STATES.path(k)):
             continue
         try:
-            blob, na = STATES.load(k)
-            null = STATES.try_null(k)
-            if null is None:
-                null = na
+            blob, null = STATES.load(k)
         except Exception:
             continue
         size = len(blob)
