@@ -41,6 +41,9 @@ def processor(s):
     # the sums over a block's threads are processor.h's own
     s, n = re.subn(r"static __device__ __forceinline__ float (bsum|bmax)\(float v, float \*sh\) \{\n.*?\n\}\n", "", s, flags=re.S)
     assert n == 2, "f2pass.cu no longer has bsum and bmax as processor.py knows them"
+    # a call may give way to a question (processor.h)
+    s, n = re.subn(r"if \(call\(\)\) return 0;", "if (tried(call)) return 0;", s)
+    assert n == 2, "f2pass.cu no longer makes its calls in again() as processor.py knows it"
     waits = {m[1] for m in re.finditer(r"^__global__ void (\w+)\(.*?^\}\n", s, re.S | re.M) if re.search(r"\b(__syncthreads|bsum|bmax)\(", m[0])}
     s = re.sub(r"extern __shared__ (\w+) (\w+)\[\];", r"\1 *const \2 = (\1 *)BLOCK.bytes;", s)
     s = re.sub(r"^__global__ void (\w+)\(", r"static __forceinline__ void \1(%s, " % PLACE, s, flags=re.M)

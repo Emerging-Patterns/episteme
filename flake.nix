@@ -63,6 +63,16 @@
               python3 ${self}/tests/kept.py
               echo ok > $out
             '';
+          } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+            # the F2 reader with no card, built as its users build it, over a
+            # model of the right size and weights of no meaning
+            reader = nixpkgs.legacyPackages.${system}.runCommandCC "reader"
+              { nativeBuildInputs = with nixpkgs.legacyPackages.${system}; [ meson ninja (python3.withPackages (p: [ p.tokenizers ])) ]; } ''
+              meson setup build ${self}/deploy/f2 --prefix=$PWD/f2
+              meson install -C build
+              PYTHONPATH=$(echo $PWD/f2/lib/python3*/site-packages) python3 ${self}/tests/reader.py
+              echo ok > $out
+            '';
           };
 
           devShells.default = ez.mkShell {

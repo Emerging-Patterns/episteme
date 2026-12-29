@@ -46,6 +46,25 @@ struct Kept {
     ~Kept() { free(p); }
 };
 
+// ---------------------------------------------------------------- a call that gives way
+
+/* A shard's first reading takes the processor most of a minute, and a question that comes meanwhile must not wait for it.
+   A thread names a number to watch (f2_yield), and from then on its calls are left at the next kernel or product once
+   that is not 0: they fail, whatever they had made is given back, and may be made again */
+struct GaveWay {};
+static thread_local const int *WATCHED = nullptr;
+extern "C" void f2_yield(const int *busy) { WATCHED = busy; }
+static __forceinline__ void go_on() {
+    if (WATCHED && __atomic_load_n(WATCHED, __ATOMIC_RELAXED) && !omp_in_parallel()) throw GaveWay();
+}
+template <class F> static bool tried(F &call) {
+    try {
+        return call();
+    } catch (GaveWay) {
+        return false;
+    }
+}
+
 // ---------------------------------------------------------------- a block's threads
 
 /* leaves the stack in hand, its place kept at from, for the one at to. A
@@ -156,6 +175,7 @@ template <class F> static void fibers(unsigned threads, F &f) {
    grid; waits: its threads wait for each other; shared: the bytes of shared
    memory it is launched with */
 template <bool waits, class F> static void launch(dim3 grid, dim3 dim, size_t shared, F f) {
+    go_on();
     const long blocks = (long)grid.x * grid.y * grid.z, each = std::max(1L, std::min(64L, blocks / (8L * omp_get_max_threads())));
 #pragma omp parallel for schedule(dynamic, each) if (blocks > 1)
     for (long i = 0; i < blocks; i++) {
@@ -305,6 +325,7 @@ template <int R> static __forceinline__ void places(size_t pairs, const int16_t 
 }
 
 static void booked(long T, const __half *back, __half *y) {
+    go_on();
     if (BOOK.of != back) BOOK.make(back, BINS.K);
     enum { EACH = 48 };  // tokens at a time
     const size_t pairs = (BINS.K + 1) / 2;
@@ -502,6 +523,7 @@ template <int R> static __forceinline__ void rows(int k, const float *a, const f
    once (16 kB, what the first cache holds beside the rest), and every column
    takes what they add before the next sixteen */
 static void gemm(cublasOperation_t opA, cublasOperation_t opB, long m, long n, long k, const Table &A, const Table &B, float beta, const Table &C) {
+    go_on();
     const bool alone = omp_in_parallel() || (double)m * n * k < 1e6;
     const long across = (n + NB - 1) / NB, down = alone ? 1 : std::max(1L, 4L * omp_get_max_threads() / across);
     const long rows_ = std::max(16L, ((m + down - 1) / down + 15) & ~15L), pieces = (m + rows_ - 1) / rows_;

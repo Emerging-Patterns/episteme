@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""The F2 reader without a card, from a shard's first reading to the answer:
+f2serve.py runs over its library built for the processor, with the model's
+layers at their real sizes and weights drawn by a seed, so what it answers
+means nothing and is the same every time. Two shards' scores have to be
+those written down here, which a card gives too (F2_DEVICE=cuda), and nearly
+the same with their states coded by a book. A kept state has to answer as the
+reading that made it did, and a question that finds shards nobody has read has
+to be answered at once by their words, say how many, and have them read
+afterwards, by calls that give way to the next question.
+usage: reader.py"""
+import array, ctypes, json, os, random, socket, struct, subprocess, sys, tempfile, time, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MANY, QUESTION = 5, "where does the amber river meet the stone jetty?"
+sys.path.insert(0, HERE + "/../deploy/f2")
+
+
+def scored():
+    """two shards' scores for the question, alone and beside another. On the processor a reading that gives way has to be left, and to come out the same when it is made again"""
+    import f2pass, model, store
+    shards = [store.Store().shard("s", i) for i in (1, 2)]
+    blobs = [model.prefill(sh) for sh in shards]
+    if f2pass.DEVICE == "cpu":
+        busy = (ctypes.c_int * 1)(1)
+        f2pass.give_way(busy)
+        try:
+            model.prefill(shards[0])
+            sys.exit("a shard was read to its end while a question waited")
+        except RuntimeError:
+            busy[0] = 0
+        assert bytes(model.prefill(shards[0])) == bytes(blobs[0]), "a reading made again is another"
+    states = [model.unpack(blob) for blob in blobs]
+    beside = model.tail(states, ["what is a fable?", QUESTION])
+    return [[list(model.scores(st, QUESTION)) for st in states], [list(row[1]) for row in beside]]
+
+
+if len(sys.argv) > 1:  # this program again, over the store and the model it has made
+    print(json.dumps(scored()))
+    sys.exit()
+
+WORK = tempfile.TemporaryDirectory()
+HOME = WORK.name
+os.environ.setdefault("F2_DEVICE", "cpu")
+os.environ.setdefault("THREADS", str(min(4, len(os.sched_getaffinity(0)))))
+os.environ.update(EPISTEME_HOME=HOME, F2_MODEL=HOME + "/model", F2_BOOK=HOME + "/book", F2_STATES=HOME + "/states", F2_SCORES=HOME + "/scores", WARM="0")
+for name in ("F2_TAIL", "F2_WORDNULLS"):
+    os.environ.pop(name, None)
+from tokenizers import Tokenizer, models, pre_tokenizers
+
+WORDS = "amber basil cedar delta ember fable grove haven ivory jetty knoll larch maple north olive pearl quill river stone tidal umber vivid wheat yield".split()
+SCORES = [[0.153, 0.2126, 0.07859, 0.3021, 0.08228], [0.09555, 0.2837, 0.1775]]
+RND = random.Random(11)
+SIGNED = bytes(0x3C | i & 0x80 for i in range(256))  # a bf16's upper byte: with any lower one, 0.008 to 0.031 of either sign
+
+
+def drawn(n, heads=False):
+    """n numbers; heads: the second half of them four times as large, so that no head passes for the other"""
+    b = bytearray(RND.randbytes(2 * n))
+    b[1::2] = b[1::2].translate(SIGNED)
+    if heads:
+        b[n + 1::2] = bytes(x | 1 for x in b[n + 1::2])
+    return bytes(b)
+
+
+def model(path):
+    """a safetensors file of the tensors the reader reads, and a tokenizer that takes a byte for a token"""
+    tensors = {"embed_tokens.weight": [256, 1024]}
+    for li in range(12):
+        p = "layers.%d." % li
+        tensors.update({p + "input_layernorm.weight": [1024], p + "post_attention_layernorm.weight": [1024], p + "mlp.gate_proj.weight": [3584, 1024],
+                        p + "mlp.up_proj.weight": [3584, 1024], p + "mlp.down_proj.weight": [1024, 3584]})
+        if li % 4 == 3:
+            tensors.update({p + "self_attn." + k: v for k, v in {
+                "q_proj.weight": [4096, 1024], "k_proj.weight": [512, 1024], "v_proj.weight": [512, 1024], "o_proj.weight": [1024, 2048],
+                "q_norm.weight": [256], "k_norm.weight": [256]}.items()})
+        else:
+            tensors.update({p + "linear_attn." + k: v for k, v in {
+                "in_proj_qkv.weight": [6144, 1024], "in_proj_z.weight": [2048, 1024], "in_proj_b.weight": [16, 1024], "in_proj_a.weight": [16, 1024],
+                "out_proj.weight": [1024, 2048], "conv1d.weight": [6144, 1, 4], "A_log": [16], "dt_bias": [16], "norm.weight": [128]}.items()})
+    head, at = {}, 0
+    for name, shape in tensors.items():
+        n, wide = 1, 4 if name.endswith("A_log") else 2
+        for s in shape:
+            n *= s
+        head["model.language_model." + name] = {"dtype": "F32" if wide == 4 else "BF16", "shape": shape, "data_offsets": [at, at + n * wide]}
+        at += n * wide
+    said = json.dumps(head, separators=(",", ":")).encode()
+    said += b" " * (-len(said) % 8)
+    os.mkdir(path)
+    with open(path + "/model.safetensors", "wb") as f:
+        f.write(struct.pack("<Q", len(said)) + said)
+        for name, t in head.items():
+            n = t["data_offsets"][1] - t["data_offsets"][0]
+            f.write(array.array("f", [0.1 * i for i in range(n // 4)]).tobytes() if t["dtype"] == "F32" else drawn(n // 2, name.endswith(("k_proj.weight", "v_proj.weight"))))
+    letters = sorted(pre_tokenizers.ByteLevel.alphabet())
+    tok = Tokenizer(models.BPE(vocab={c: i for i, c in enumerate(letters)}, merges=[]))
+    tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)
+    tok.save(path + "/tokenizer.json")
+
+
+def book(path):
+    """a book (names.book) of a transform that is its own inverse, a reflection of the rows, with eight bits for most of what it gives"""
+    v = [RND.gauss(0, 1) for _ in range(1536)]
+    size = sum(x * x for x in v)
+    turned = array.array("f", [(i == j) - 2 * x * y / size for i, x in enumerate(v) for j, y in enumerate(v)]).tobytes()
+    with open(path, "wb") as f:
+        f.write(b"F2BOOK1\n" + struct.pack("<3i2f", 1536, 8, 4, 16.0, 8.0) + bytes(4) + bytes(1536 * 4) + turned + turned)
+        f.write(bytes([8] * 1500 + [7] * 36) + array.array("f", [0.04] * 1536).tobytes())
+
+
+def shards(n):
+    import store
+    json.dump({"shard_tokens": 40000, "chars_per_token": 100}, open(HOME + "/config.json", "w"))
+    d = "%s/%s" % (store.shard_dir(), store.source_dir("s"))
+    os.makedirs(d)
+    for i in range(1, n + 1):
+        paras = [[k + 1, 0, 0, " ".join(RND.choices(WORDS, k=RND.randint(4, 30)))] for k in range(RND.randint(2, 6))]
+        rec = {"id": "r%d" % i, "ts": "2024-01-%02d" % i, "source": "s", "author": "a", "paras": paras}
+        json.dump({"n": i, "items": [{"rec": rec, "from": 1, "upto": len(paras)}]}, open("%s/%08d.json" % (d, i), "w"))
+
+
+class Reader:
+    """f2serve.py on a port of its own"""
+
+    def __init__(self, **env):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.log = open(HOME + "/log", "w+")
+        self.of = subprocess.Popen([sys.executable, HERE + "/../deploy/f2/f2serve.py"], env=dict(os.environ, PORT=str(self.port), **env), stdout=self.log, stderr=self.log)
+
+    def __enter__(self):
+        for _ in range(1200):
+            try:
+                self.asked("/health")
+                return self
+            except OSError:
+                assert self.of.poll() is None, self.said()
+                time.sleep(0.1)
+        raise AssertionError("the reader did not start: " + self.said())
+
+    def __exit__(self, *_):
+        self.of.terminate()
+        self.of.wait()
+
+    def said(self):
+        self.log.seek(0)
+        return self.log.read()
+
+    def asked(self, path, body=None):
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), json.dumps(body).encode() if body else None)
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return json.load(r)
+
+    def run(self, question):
+        return self.asked("/v1/episteme/run", {"question": question, "shards": [{"source": "s", "n": i} for i in range(1, MANY + 1)]})
+
+
+model(HOME + "/model")
+shards(MANY)
+book(HOME + "/book")
+os.mkdir(HOME + "/states")
+
+
+def near(what, a, b, by):
+    for one, two in zip(a, b):
+        assert len(one) == len(two) and all(abs(x - y) <= by * max(abs(x), abs(y)) for x, y in zip(one, two)), "%s: %s, not %s" % (what, a, b)
+
+
+for coded, by in ("/no/book", 0.02), (HOME + "/book", 0.05):
+    alone, beside = json.loads(subprocess.run([sys.executable, __file__, "scores"], env=dict(os.environ, F2_BOOK=coded), stdout=subprocess.PIPE, check=True).stdout)
+    near("two shards' scores", alone, SCORES, by)
+    near("a question's scores beside another's", beside, alone, 0.02)
+
+with Reader(WAIT_S="0") as r:  # a question that waits for every shard, each read for the first time
+    first = r.run(QUESTION)
+    assert first["states"] == {"prefill": MANY} and first["ranked"], first
+os.remove(HOME + "/scores")
+kept = sorted(f for f in os.listdir(HOME + "/states") if not f.endswith(".wn.f2"))
+assert len(kept) == MANY, kept
+with Reader(WAIT_S="0") as r:
+    again = r.run(QUESTION)
+    assert again["states"] == {"disk": MANY} and again["reads"] == first["reads"], "a kept state answers otherwise than the reading that made it: %s" % again["states"]
+os.remove(HOME + "/scores")
+for f in kept[:2]:
+    os.remove(HOME + "/states/" + f)
+with Reader() as r:
+    late = r.run(QUESTION)
+    assert late["states"] == {"disk": MANY - 2, "late": 2} and "2 of the run's %d shards" % MANY in late["note"], "a question waited for shards nobody had read: %s" % late
+    for _ in range(3000):
+        if not r.asked("/stats")["left"]:
+            break
+        time.sleep(0.1)
+    whole = r.run(QUESTION)
+    assert whole["states"] == {"kept": MANY} and "note" not in whole, "the shards left were not read afterwards: %s" % whole
+    assert whole["reads"] == first["reads"], "the whole answer is another one than when nothing was left"
+print("reader: ok")

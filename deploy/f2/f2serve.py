@@ -81,6 +81,20 @@ states stay in memory only where there is room, and a question that comes
 meanwhile waits for one shard at most. With WAIT_S 0 a question waits for
 every shard.
 
+Without a card the processor runs the model (F2_DEVICE), on THREADS threads:
+the same library's source, built for it, over the same kept states, and the
+scores differ from a card's by a thousandth of their deviation at the median.
+It scores two to seven kept shards a second where a card is held
+up by the disk alone, so ENOUGH is 16 there: over 292 judged questions the
+likeliest 16 already held 261 of the 265 that a whole reading has among the
+first ten paragraphs, where the words alone held 208. A shard with no state
+takes it half a minute: a question never waits for one (WAIT_S 0 apart), has
+it by its words, says so, and leaves it to catch_up, whose work is there done
+at a low priority and dropped, to be made again, as soon as a question comes.
+No state is kept in memory (CACHE_GB and RAM_GB 0): the system's cache has the
+files, unpacking one takes longer than reading it, and the process stays
+under 4 GB.
+
 The ranking fuses two scores of each paragraph: BM25 (k1 1.2, b 0.75,
 lowercase words, light suffix stemming), and the attention score minus the
 same score for the question "N/A", over sqrt(paragraph characters). Each is
@@ -202,12 +216,14 @@ CUDA 12 toolkit's bin first on PATH,
 makes the venv (the tokenizer's library and little else) and builds into it
 f2pass, which runs the model and holds, packs and unpacks the states, in
 C++ and CUDA (native/, meson.build); run it again after a change under
-native/. There is no PyTorch in it: fit.py alone uses it (--group fit). The
+native/. Without that toolkit the library for the processor alone is built
+(x86-64 with AVX2, by the C++ compiler). There is no PyTorch in it: fit.py alone uses it (--group fit). The
 weights:
   uvx --from huggingface_hub hf download Qwen/Qwen3.5-0.8B --local-dir $EPISTEME_HOME/f2/qwen08
 (of which the reader reads the safetensors file and tokenizer.json).
 Run: EPISTEME_HOME=... <venv>/bin/python f2serve.py, then point config.json's
-pool at http://127.0.0.1:<PORT>. One CUDA GPU with about 10 GB at the defaults.
+pool at http://127.0.0.1:<PORT>. One CUDA GPU with about 10 GB at the
+defaults, or none: 4 GB of memory and six threads or more.
 Once the store has shards, EPISTEME_HOME=... python fit.py (reader stopped,
 a few minutes, in an environment made with --group fit) makes the book;
 start the reader again after it.
@@ -223,8 +239,8 @@ until it barely answers, and it also evicts whenever the process's resident
 memory is within MARGIN_GB of the limit, since what the process holds beyond
 the tier varies.
 
-env: EPISTEME_HOME, PORT (18112), WARM (1), BUDGET (32000), SHARD_BUDGET (120),
-CACHE_GB (7), GIVE_GB (1), RETRY_S (600), WAIT_S (45), ENOUGH (96), RAM_GB (24), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
+env: EPISTEME_HOME, PORT (18112), F2_DEVICE (cuda, or cpu with no card), THREADS (without a card: a quarter of those there are),
+WARM (1), BUDGET (32000), SHARD_BUDGET (120), CACHE_GB (7; without a card 0), GIVE_GB (1), RETRY_S (600), WAIT_S (45), ENOUGH (96; without a card 16), RAM_GB (24; without a card 0), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
 F2_STATES ($EPISTEME_HOME/f2/states), F2_SCORES ($EPISTEME_HOME/f2/scores.f2), F2_BOOK ($EPISTEME_HOME/f2/book.f2),
 F2_TAIL (none).
 
@@ -252,11 +268,12 @@ import names
 import model
 import bm25
 
+CARD = f2pass.DEVICE == "cuda"  # whether a card runs the model, or this machine's processor
 PORT = int(os.environ.get("PORT", "18112"))
 BUDGET = float(os.environ.get("BUDGET", "32000"))
 SHARD_BUDGET = float(os.environ.get("SHARD_BUDGET", "120"))
-CACHE_BYTES = float(os.environ.get("CACHE_GB", "7")) * 1e9
-RAM_BYTES = float(os.environ.get("RAM_GB", "24")) * 1e9
+CACHE_BYTES = float(os.environ.get("CACHE_GB", "7" if CARD else "0")) * 1e9
+RAM_BYTES = float(os.environ.get("RAM_GB", "24" if CARD else "0")) * 1e9
 HEADROOM = float(os.environ.get("HEADROOM_GB", "8")) * 1e9
 MARGIN = float(os.environ.get("MARGIN_GB", "2")) * 1e9
 HIGH = None  # this process's memory.high in bytes, set at startup
@@ -272,7 +289,7 @@ GIVE_BYTES = float(os.environ.get("GIVE_GB", "1")) * 1e9
 RETRY = float(os.environ.get("RETRY_S", "600"))
 WAIT = float(os.environ.get("WAIT_S", "45"))
 SOON = 10  # seconds a run goes on for once it has read ENOUGH of the shards that were not in memory
-ENOUGH = int(os.environ.get("ENOUGH", "96"))
+ENOUGH = int(os.environ.get("ENOUGH", "96" if CARD else "16"))
 BATCH = int(os.environ.get("BATCH", "8"))
 PASS = min(int(os.environ.get("PASS", "768")), model.TOKENS)
 LOTS_MAX = int(os.environ.get("LOTS", "4"))
@@ -290,7 +307,7 @@ CHARS_PER_TOKEN = 2.55
 GPU = threading.Lock()  # the model, the state tiers, ASKING and STAGED: held for one pass at a time
 META = threading.RLock()  # LOTS, SCORES, RUNS and the store
 WANT = [0]  # runs waiting for or holding the GPU lock
-BUSY = [0]  # runs being scored
+BUSY = (ctypes.c_int * 1)()  # runs being scored
 PENDING_WN = []  # (k, state, na) waiting for a batched word-null remake under the GPU lock
 FULL = {}  # shard key -> when the device last had no room for the shard, for RETRY seconds: no run gives up the GPU's tier for it again so soon
 
@@ -560,6 +577,13 @@ class States:
         """whether k's state is in memory, the GPU's or the host's"""
         return k in self.gpu or k in self.ram
 
+    def ready(self, k):
+        """whether scoring k is all that is left to do of it. A card has a
+        state from the host's memory before it is through with the one
+        before; the processor takes longer to unpack one than to read it, so
+        there only an unpacked one is"""
+        return k in self.gpu or CARD and k in self.ram
+
     def load(self, k):
         """k's packed state and its word null from disk, the null None when
         it was not made yet. Whoever reads the state reads both: a null read
@@ -690,7 +714,7 @@ class States:
         if k in self.ram:
             self.ram.move_to_end(k)
         size = model.unpacked(blob)
-        passing = self.gpu_b + size > CACHE_BYTES and (run is None or not new and self.own(k, keep, among))
+        passing = size > CACHE_BYTES or self.gpu_b + size > CACHE_BYTES and (run is None or not new and self.own(k, keep, among))
         staged = [ticket]  # spent by the first try, whatever comes of it
 
         def unpacked():
@@ -1024,7 +1048,7 @@ class Run:
         can hold is refused (Unfit)."""
         if model.tokens(q) > f2pass.TOKENS:
             raise Unfit("the question is %d tokens long and the reader takes at most %d: ask a shorter one" % (model.tokens(q), f2pass.TOKENS))
-        tier = lambda k: 0 if k in STATES.gpu else 1 if k in STATES.ram else 2
+        tier = lambda k: 0 if k in STATES.gpu else 1 if STATES.ready(k) else 2
         self.q, self.many, self.got = q, len(self.shards) > 1, {}
         with META:
             for i, k in enumerate(self.keys):
@@ -1039,7 +1063,7 @@ class Run:
         for i, k in enumerate(self.keys):
             if i not in self.got:
                 self.need.setdefault(k, []).append(i)
-        far = [k for k in self.need if not STATES.near(k)] if self.until < math.inf else []  # those not in memory
+        far = [k for k in self.need if not STATES.ready(k)] if self.until < math.inf else []  # those that take time to come by
         self.far = set(far)
         if len(far) <= ENOUGH:
             far = [k for k in far if not STATES.kept(k)]
@@ -1052,7 +1076,7 @@ class Run:
             while True:
                 with Turn():  # one pass: another run's pass may come between two of this one's
                     if self.late():
-                        self.leave()
+                        self.leave([k for k in self.order if k in self.need and not STATES.ready(k)])
                     if not self.need:
                         break
                     self.turn()
@@ -1100,21 +1124,26 @@ class Run:
         now = time.monotonic()
         return now > self.until or now > self.until - WAIT + SOON and len(self.far - self.need.keys()) >= ENOUGH
 
-    def leave(self):
-        """the shards still not in memory done without their attention
-        scores, and left for catch_up to score"""
-        rest = copy.copy(self)
-        rest.need = {k: self.need.pop(k) for k in self.order if k in self.need and not STATES.near(k)}
-        if not rest.need:
+    def leave(self, keys):
+        """the shards keys done without their attention scores, and left for
+        catch_up to score, beside those the question left before"""
+        if not keys:
             return
-        for i in itertools.chain(*rest.need.values()):
+        more = {k: self.need.pop(k) for k in keys}
+        self.far -= more.keys()
+        for i in itertools.chain(*more.values()):
             self.got[i] = None
             self.came["late"] += 1
-        rest.got, rest.came = {}, collections.Counter()
         if not LEFT:
             threading.Thread(target=catch_up, daemon=True).start()
-        LEFT[(self.q, tuple(self.keys))] = rest
-        LEFT.move_to_end((self.q, tuple(self.keys)))
+        asked = self.q, tuple(self.keys)
+        rest = LEFT.get(asked)
+        if rest is None:
+            rest = copy.copy(self)
+            rest.need, rest.got, rest.came = {}, {}, collections.Counter()
+        rest.need.update(more)
+        LEFT[asked] = rest
+        LEFT.move_to_end(asked)
         if len(LEFT) > LEFT_MAX:
             LEFT.popitem(last=False)
 
@@ -1164,7 +1193,10 @@ class Run:
             self.stage(taken)
             taken.add(k)
             where = k in STATES.gpu and "gpu" or k in STATES.ram and "ram" or STATES.kept(k) and "disk" or "prefill"
-            if batch and (where == "prefill" and WANT[0] > 1 or where in ("prefill", "disk") and self.late()):
+            if where == "prefill" and asked and WAIT > 0 and not CARD:  # the processor takes minutes to read a few: no question waits for one
+                self.leave([k])
+                continue
+            if batch and (where == "prefill" and WANT[0] > 1 or not STATES.ready(k) and (asked or CARD) and self.late()):
                 break
             try:
                 state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial if asked else None, self.pool, among)
@@ -1253,7 +1285,11 @@ def catch_up():
     again has the answer it would have had with no limit; ends when none is
     left. A state stays in memory only where there is room. One the device
     has no room for is not tried again (Run.full), and a run whose scoring
-    fails is dropped"""
+    fails is dropped. The processor's work here has the time that others
+    leave, and is dropped, to be done again, when a question comes"""
+    if not CARD:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)  # this thread and those it starts, not the process (Linux)
+        f2pass.give_way(BUSY)
     while True:
         while BUSY[0] > 0:
             time.sleep(0.05)
@@ -1276,6 +1312,8 @@ def catch_up():
             try:
                 run.turn()
             except Exception:
+                if BUSY[0] > 0 and not CARD:  # it gave way
+                    continue
                 traceback.print_exc()
                 run.need = {}
 

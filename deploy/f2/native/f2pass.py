@@ -47,6 +47,7 @@ def library(device):
         # what OpenMP reads as it is loaded: its threads, and that one with nothing to do sleeps and does not spin
         os.environ.setdefault("OMP_NUM_THREADS", os.environ.get("THREADS") or str(max(2, len(os.sched_getaffinity(0)) // 4)))
         os.environ.setdefault("OMP_WAIT_POLICY", "passive")
+        os.environ.setdefault("SLAB_MB", "0")  # a state is copied once and not by way of a slab: no memory is pinned
     return ctypes.CDLL(path)
 
 
@@ -134,6 +135,14 @@ def memory(n):
     (glibc.malloc.hugetlb) a state waited for the kernel to put free memory
     together, several times as long as the reading of its file took"""
     return memoryview(mmap.mmap(-1, n, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS))
+
+
+def give_way(busy):
+    """from now on this thread's calls fail as soon as busy, a ctypes array
+    of an int, is not 0: for work a question must not wait for. The
+    processor's library alone; a card is through with any call in a second"""
+    LIB.f2_yield.argtypes, LIB.f2_yield.restype = [INTS], None
+    LIB.f2_yield(busy)
 
 
 class NoRoom(RuntimeError):
