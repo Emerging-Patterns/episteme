@@ -237,16 +237,16 @@ def Ask.deep(cfg: St.Config, flag: Maybe<&2, U32>) -> St.Config:
 # what a run's notices said: the instances its shards are read with when no
 # reads were told (all but those that could not rank the run), the urls of
 # those that ranked it, the ones that could not and why, the reads each told,
-# and the note of the first that told them, or ""
+# and what the first that told them said beside them
 type Said is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
   Said{pool: List<&2, St.Slot>, ranked: List<&2, String>, broke: List<&2, Rd.Unread>,
-    told: List<&2, Maybe<&2, List<&2, Rd.Read>>>, note: String}
+    told: List<&2, Maybe<&2, List<&2, Rd.Read>>>, aside: Rd.Aside}
 
 # one instance's answer ahead of the others' (laws/UnrankedRunIsSaid.bend)
 def Ask.said(heard: Rd.Heard, inst: St.Slot, +url: String, more: Said) -> Said:
   match heard more:
-    case Rd.Ranked{+told, note} Said{pool, urls, broke, tolds, later}:
-      Said{inst <> pool, url <> urls, broke, told <> tolds, Rd.Read.note.first(told, note, later)}
+    case Rd.Ranked{+told, aside} Said{pool, urls, broke, tolds, later}:
+      Said{inst <> pool, url <> urls, broke, told <> tolds, Rd.Read.aside.first(told, aside, later)}
     case Rd.Alone{} Said{pool, urls, broke, tolds, later}:
       Said{inst <> pool, urls, broke, tolds, later}
     case Rd.Broke{why} Said{pool, urls, broke, tolds, later}:
@@ -257,7 +257,7 @@ def Ask.said(heard: Rd.Heard, inst: St.Slot, +url: String, more: Said) -> Said:
 def Ask.notice(insts: List<&2, St.Slot>, +body: Value.Json, +names: List<&2, Rd.Name>) -> IO(Said):
   match insts:
     case Nil{}:
-      IO.pure(Said, Said{[], [], [], [], ""})
+      IO.pure(Said, Said{[], [], [], [], Rd.Read.aside.none()})
     case Con{+inst, rest}:
       match inst:
         case St.Slot{+url, _n}:
@@ -379,15 +379,15 @@ def Ask.named(got: Ask.Came()) -> List<&2, Rd.Read>:
 
 # a run's reads beside its shards, those the excerpts need read from their
 # files, the numbers of those that were gone by then, and what a reader said
-# of the run to whoever asked, or ""
+# beside the reads
 type Reads is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
-  Reads{got: Ask.Came(), hits: List<&2, S.Shard>, gone: List<&2, U32>, note: String}
+  Reads{got: Ask.Came(), hits: List<&2, S.Shard>, gone: List<&2, U32>, aside: Rd.Aside}
 
 # a run's reads beside its loaded shards
 def Ask.beside(got: Ask.Came(), loaded: Loaded) -> Reads:
   match loaded:
     case Loaded{hits, gone}:
-      Reads{got, hits, gone, ""}
+      Reads{got, hits, gone, Rd.Read.aside.none()}
 
 # one that could not rank the run ahead of the others when it is up, else
 # skipped with a line on stderr
@@ -485,11 +485,11 @@ def Ask.read.told(
     case None{}:
       Ask.read.by(Ask.every(pool, ranked), ss, ls, pool, ranked, broke, names, question)
 
-# a run's reads with what a reader said of the run
-def Ask.noted(reads: Reads, note: String) -> Reads:
+# a run's reads with what a reader said beside them
+def Ask.noted(reads: Reads, aside: Rd.Aside) -> Reads:
   match reads:
     case Reads{got, hits, gone, _none}:
-      Reads{got, hits, gone, note}
+      Reads{got, hits, gone, aside}
 
 # a run's reads by what its notices said
 def Ask.read.said(
@@ -500,10 +500,10 @@ def Ask.read.said(
   +question: String
 ) -> IO(Reads):
   match said:
-    case Said{+pool, +ranked, broke, told, note}:
+    case Said{+pool, +ranked, broke, told, aside}:
       do IO<Reads>:
         reads : Reads <- Ask.read.told(Rd.Read.first(told), ss, ls, pool, ranked, broke, names, question)
-        return Ask.noted(reads, note)
+        return Ask.noted(reads, aside)
 
 # the reads of the shards, beside their lights; no reads,
 # and no reader asked, when there are none
@@ -519,7 +519,7 @@ def Ask.read(
 ) -> IO(Reads):
   match ss:
     case Nil{}:
-      IO.pure(Reads, Reads{Done{[]}, [], [], ""})
+      IO.pure(Reads, Reads{Done{[]}, [], [], Rd.Read.aside.none()})
     case Con{_s, _rest}:
       do IO<Reads>:
         said : Said <- Ask.notice(pool, Rd.Read.dated(names, question, who, depth, since), names)
@@ -777,12 +777,12 @@ def Ask.came(
       +rs = Rd.Read.ordered(hits, got)
       Done{An.Answer.of(hits, rs, since, who, names, budget, per)}
 
-# a question's run or refusal beside what telemetry needs of it: every
-# shard the filter hits, the shards it read, numbered for the run, and
+# a question's run or refusal beside what telemetry needs of it: what its
+# reader said it had to do for the shards, every shard the filter hits, the shards it read, numbered for the run, and
 # their own names
 type Ran is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
-  Ran{all: List<&2, S.Shard>, ap: List<&2, Nat>, hits: List<&2, S.Shard>, hp: List<&2, Nat>,
-    names: List<&2, Rd.Name>, res: Result<&2, &2, Refusal, An.Got>}
+  Ran{states: Maybe<&2, Value.Json>, all: List<&2, S.Shard>, ap: List<&2, Nat>, hits: List<&2, S.Shard>,
+    hp: List<&2, Nat>, names: List<&2, Rd.Name>, res: Result<&2, &2, Refusal, An.Got>}
 
 # the run of reads that came back beside what telemetry needs
 def Ask.ran(
@@ -796,8 +796,8 @@ def Ask.ran(
   +names: List<&2, Rd.Name>
 ) -> Ran:
   match reads:
-    case Reads{got, +hits, _gone, note}:
-      Ran{all, ap, hits, hp, names, Ask.ended(Ask.came(got, hits, cfg, since, who, names), note)}
+    case Reads{got, +hits, _gone, Rd.Aside{note, states}}:
+      Ran{states, all, ap, hits, hp, names, Ask.ended(Ask.came(got, hits, cfg, since, who, names), note)}
 
 # the reads rs of the shards, one per shard in the shards' order, with the
 # earlier askings of the question passed over
@@ -818,8 +818,8 @@ def Ask.passed.got(
 # ranked, printed, filed or counted in the telemetry
 def Ask.passed(reads: Reads, question: String) -> Reads:
   match reads:
-    case Reads{got, +hits, gone, note}:
-      Reads{Ask.passed.got(got, hits, question), hits, gone, note}
+    case Reads{got, +hits, gone, aside}:
+      Reads{Ask.passed.got(got, hits, question), hits, gone, aside}
 
 # a run's reads as of when it began: without the labels of what came into
 # its shards since, and those of shards that were gone failed
@@ -838,19 +838,19 @@ def Ask.held.got(
 # then (laws/QuestionsRunWhileIngestWrites.bend)
 def Ask.held(reads: Reads, ps: List<&2, Nat>) -> Reads:
   match reads:
-    case Reads{got, +hits, +gone, note}:
-      Reads{Ask.held.got(got, Rd.Read.grown(hits, ps), gone), hits, gone, note}
+    case Reads{got, +hits, +gone, aside}:
+      Reads{Ask.held.got(got, Rd.Read.grown(hits, ps), gone), hits, gone, aside}
 
 # whether shards were gone when a run went to read them
 def Ask.gone(reads: Reads) -> Bool:
   match reads:
-    case Reads{_got, _hits, gone, _note}:
+    case Reads{_got, _hits, gone, _aside}:
       Bool.not(List.is_empty(&2, U32, gone))
 
 # whether readers that are up could not rank a run, and none else read it
 def Ask.broke(reads: Reads) -> Bool:
   match reads:
-    case Reads{got, _hits, _gone, _note}:
+    case Reads{got, _hits, _gone, _aside}:
       match got:
         case Fail{up}:
           Bool.not(List.is_empty(&2, Rd.Unread, up))
@@ -951,7 +951,7 @@ def Ask.reads.if(
 ) -> IO(Ran):
   match ready:
     case Fail{why}:
-      IO.pure(Ran, Ran{[], [], [], [], [], Fail{Refusal{1, why}}})
+      IO.pure(Ran, Ran{None{}, [], [], [], [], [], Fail{Refusal{1, why}}})
     case Done{_left}:
       Ask.reads(4n, cap, cfg, filter, since, who, question)
 
@@ -1086,10 +1086,10 @@ def Ask.logged(
   ms: Nat
 ) -> IO(Result<&2, &2, Refusal, An.Got>):
   match ran:
-    case Ran{all, ap, hits, hp, names, +res}:
+    case Ran{states, all, ap, hits, hp, names, +res}:
       do IO<Result<&2, &2, Refusal, An.Got>>:
         Ask.tele(T.Tele.line.with(
-          T.Asked{ts, via, question, filter, since, who, ms, Ask.code(res), Ask.why(res)},
+          T.Asked{ts, via, question, filter, since, who, ms, Ask.code(res), Ask.why(res), states},
           all, ap, hits, hp, names, Ask.rs(res), Ask.xs(res)))
         return res
 

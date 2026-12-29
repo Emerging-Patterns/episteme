@@ -195,6 +195,8 @@ for _ in $(seq 100); do
   python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$tport/health', timeout=1)" 2> /dev/null && break
   sleep 0.1
 done
+tele=$EPISTEME_HOME/telemetry.jsonl
+tail -n 1 "$tele" | grep -qF '"refused":"","sources":[' || fail "the telemetry line of a reader that says nothing of its shards: $(tail -n 1 "$tele" | head -c 400)"
 sed -i "s/127.0.0.1:$rport/127.0.0.1:$tport/" "$EPISTEME_HOME/config.json"
 "$bin" ask --filter book:tiny/ "what" > "$work/told.txt" 2> "$work/err.txt" || fail "ask of the telling reader: $(cat "$work/err.txt")"
 asked=$(python3 -c "import json, urllib.request; print(json.load(urllib.request.urlopen('http://127.0.0.1:$tport/asked', timeout=5))['reads'])")
@@ -202,6 +204,9 @@ asked=$(python3 -c "import json, urllib.request; print(json.load(urllib.request.
 grep -q "^shards: $shards read, 0 failed$" "$work/told.txt" || fail "the told run's footer: $(tail -n 4 "$work/told.txt")"
 grep -v '^wall time: ' "$work/asked.txt" > "$work/asked.cut"
 grep -v '^wall time: ' "$work/told.txt" > "$work/told.cut"
+# what it says it had to do for the shards is in the question's telemetry line
+tail -n 1 "$tele" | grep -qF "\"refused\":\"\",\"states\":{\"ram\":$shards,\"read anew\":0},\"sources\":[" \
+  || fail "the telemetry line lacks what the reader said of $shards shards: $(tail -n 1 "$tele" | head -c 400)"
 cmp -s "$work/asked.cut" "$work/told.cut" || fail "told reads print otherwise than asked ones: $(diff "$work/asked.cut" "$work/told.cut" | head -n 6)"
 
 # a question may say how deep its run is sifted: the reader is told, takes no

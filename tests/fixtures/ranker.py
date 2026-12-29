@@ -5,7 +5,8 @@ those reads in its answer to the notice instead, one for each shard the
 notice names, and answers a read with 500; a notice that says a depth is
 told only the labels ranked within it (the fixture counts a depth in
 paragraphs). With "break" it answers every notice with 500, with "once" the
-first one, and from then on tells the reads, with a note; with "alone" it
+first one, and from then on tells the reads, with a note; both say how many
+shards they had in memory and read anew, as `states`; with "alone" it
 knows of no notice (404) and names p1 and p2 of a shard it is sent, without
 ranks. With "days" it ranks the one shard of the DAYS records of
 tests/serve.sh, one paragraph each, record i of the i-th of January 2026 and
@@ -68,7 +69,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"ranked": True, "reads": [json.dumps(got)]})
             if TELL:
                 note = {"note": "one shard by its words"} if HOW == "once" else {}
-                return self.send(200, {"ranked": True, "reads": [json.dumps(answer(int(sh["n"]), DEPTH[0])) for sh in req["shards"]], **note})
+                return self.send(200, {"ranked": True, "reads": [json.dumps(answer(int(sh["n"]), DEPTH[0])) for sh in req["shards"]],
+                                       "states": {"ram": len(req["shards"]), "read anew": 0}, **note})
             return self.send(200, {"ranked": True})
         if self.path == "/v1/chat/completions" and HOW == "alone":
             ASKED[0] += 1

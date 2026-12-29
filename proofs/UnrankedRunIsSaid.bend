@@ -18,15 +18,34 @@ def cut_eq(got):
     case None{}:
       {==}
 
-# a parsed answer's note is the specification's
-law note_eq:
-  for got: Maybe<&2, Value.Json>
-  {Rd.Read.note.of(got) == Laws.note(got) : String}
+# a value that is held or not is the specification's
+law held_eq:
+  for has: Bool
+  for +js: Value.Json
+  {Bool.pick(Maybe<&2, Value.Json>, has, Some{js}, None{}) == Laws.held(has, js) : Maybe<&2, Value.Json>}
 
-def note_eq(got):
+def held_eq(has, _js):
+  match has:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# what a parsed answer says beside the reads is the specification's
+law aside_eq:
+  for got: Maybe<&2, Value.Json>
+  {Rd.Read.aside.of(got) == Laws.aside(got) : Rd.Aside}
+
+def aside_eq(got):
   match got:
-    case Some{js}:
-      cut_eq(Json.as_str(Json.get(js, "note")))
+    case Some{+js}:
+      %cut_eq(Json.as_str(Json.get(js, "note")))
+        : {Rd.Aside{Rd.Read.note.cut(Json.as_str(Json.get(js, "note"))), Rd.Read.held(js, "states")}
+          == Rd.Aside{_, Laws.held(Json.has(js, "states"), Json.get(js, "states"))} : Rd.Aside}
+      Equal.cong(Maybe<&2, Value.Json>, Rd.Aside,
+        z => Rd.Aside{Rd.Read.note.cut(Json.as_str(Json.get(js, "note"))), z},
+        Rd.Read.held(js, "states"), Laws.held(Json.has(js, "states"), Json.get(js, "states")),
+        held_eq(Json.has(js, "states"), Json.get(js, "states")))
     case None{}:
       {==}
 
@@ -59,8 +78,8 @@ law if_eq:
 def if_eq(ranked, status, text, names, inst):
   match ranked:
     case True{}:
-      Equal.cong(String, Rd.Heard, z => Rd.Ranked{Rd.Read.told(status, text, names, inst), z},
-        Rd.Read.note.of(Json.parse(text)), Laws.note(Json.parse(text)), note_eq(Json.parse(text)))
+      Equal.cong(Rd.Aside, Rd.Heard, z => Rd.Ranked{Rd.Read.told(status, text, names, inst), z},
+        Rd.Read.aside.of(Json.parse(text)), Laws.aside(Json.parse(text)), aside_eq(Json.parse(text)))
     case False{}:
       not_eq(U32.is_ge(status, 500), status, text, names, inst)
 
@@ -79,6 +98,9 @@ def Laws.missing_example(_names, _inst):
 def Laws.note_example(_inst):
   {==}
 
+def Laws.states_example(_inst):
+  {==}
+
 def Laws.refusal_names_reader(up):
   match up:
     case Nil{}:
@@ -88,10 +110,10 @@ def Laws.refusal_names_reader(up):
         case Rd.Unread{_url, _why}:
           {==}
 
-def Laws.note_of_the_reads_taken(_rs, _rest, _note, _later):
+def Laws.aside_of_the_reads_taken(_rs, _rest, _aside, _later):
   ({==}, {==})
 
-def Laws.note_of_none_told(_rest, _note, _later):
+def Laws.aside_of_none_told(_rest, _aside, _later):
   ({==}, {==})
 
 def Laws.unprinted_said(_x, _rest):
