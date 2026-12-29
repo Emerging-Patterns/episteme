@@ -358,6 +358,18 @@ grep -q '^#2: The door is shut.$' "$work/out.txt" || fail "show printed: $(cat "
 "$bin" show 'note:y@k' > "$work/out.txt" || fail "show of a record with paras failed"
 grep -q '^#1: abcd$' "$work/out.txt" || fail "show of paras: $(cat "$work/out.txt")"
 grep -q '^pointed line$' "$work/out.txt" || fail "show did not resolve the pointer: $(cat "$work/out.txt")"
+# a file of a hundred megabytes is not read into memory for one line of it
+{ yes "$(printf 'x%.0s' $(seq 99))" | head -n 999999; printf 'pointed line\nlast line'; } > "$work/ptr.txt" || true
+for at in 1 1000000 1000001 1000002; do
+  printf '{"id":"note:p@%s","ts":"1999-01-01T00:00:00.000Z","source":"note:p","text":"p","ptr":"file:%s:%s"}\n' "$at" "$work/ptr.txt" "$at"
+done > "$work/p.jsonl"
+"$bin" ingest records "$work/p.jsonl" > /dev/null
+for at in 1 1000000 1000001 1000002; do
+  "$bin" show "note:p@$at" > "$work/out.txt" || fail "show of line $at of a long file exited $?"
+  tail -n +4 "$work/out.txt"
+done > "$work/lines.txt"
+[ "$(cut -c1-12 "$work/lines.txt" | tr '\n' ,)" = 'xxxxxxxxxxxx,pointed line,last line,,' ] || fail "lines of a long file: $(cut -c1-80 "$work/lines.txt")"
+echo 'pointed line' > "$work/ptr.txt"
 n=$(batches)
 "$bin" ingest records - < "$work/in1.jsonl" > "$work/recs.txt"
 [ "$(grep -c ': 0 records$' "$work/recs.txt")" = 2 ] || fail "the same records again gave: $(cat "$work/recs.txt")"

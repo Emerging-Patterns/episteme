@@ -19,8 +19,9 @@
 # for the same record again (`Store.find`, laws/ShowFindsAnyId.bend). It
 # prints the record as `Excerpt.render` writes one excerpt, with all its
 # paragraphs or paragraph `n`; then, for a `ptr` of `file:<path>:<line>`, that
-# line of the file, and for `git:<repo>@<hash>`, what `git --no-lazy-fetch -C
-# <repo> show --stat --patch --end-of-options <hash>` prints. Commands run
+# line of the file, one line of it in memory at a time, and for
+# `git:<repo>@<hash>`, what `git --no-lazy-fetch -C <repo> show --stat
+# --patch --end-of-options <hash>` prints. Commands run
 # with Base's `Process.run`, which finds the program on PATH. An argument
 # that names a run file (`Cli.run`, laws/ShowReadsRunFiles.bend) is read
 # first: `episteme show runs/<run>/<file>` prints the file at that path under
@@ -106,26 +107,63 @@ def sources.text() -> IO(Result<&2, &2, String, Cl.Shown>):
     ready : Result<&2, &2, String, U32> <- St.Store.ready(cap)
     sources.of(ready, cap)
 
-# the line at a 1-based number, or ""
-def line.at(lines: List<&2, String>, num: Nat) -> String:
-  match lines num:
-    case Nil{} _:
-      ""
-    case Con{head, _rest} 1n:
-      head
-    case Con{_head, rest} 2n+n:
-      line.at(rest, 1n+n)
-    case Con{_head, _rest} 0n:
-      ""
+# text with a line feed at its end, its own or one more
+def show.fed(fed: Bool, text: String) -> String:
+  match fed:
+    case True{}:
+      text
+    case False{}:
+      text ++ "\n"
 
-# the line of a file read, or why it was not
-def show.read(res: Result<&1, &1, U32 & String, String>, +path: String, num: String) -> Cl.Shown:
+# a read of the next line of the file at path: what follows is done with it;
+# past the file's end the line is empty, and a failed read says why
+def show.read(
+  pair: File & Result<&1, &1, U32 & String, String>,
+  +path: String,
+  next: File -> String -> IO(Cl.Shown)
+) -> IO(Cl.Shown):
+  match pair:
+    case (file, res):
+      match res:
+        case Fail{(code, why)}:
+          do IO<Cl.Shown>:
+            File.close(file)
+            return Cl.Shown{"", "episteme: " ++ Sys.err.os(code, why, path)}
+        case Done{SNil{}}:
+          do IO<Cl.Shown>:
+            File.close(file)
+            return Cl.Shown{"\n", ""}
+        case Done{SCon{chr, rest}}:
+          next(file)(SCon{chr, rest})
+
+# the line num lines on, the next being 1, of a file open at path. The lines
+# before it are read one at a time and dropped: a transcript a record points
+# into has a hundred megabytes and more
+def show.line(num: Nat, file: File, +path: String) -> IO(Cl.Shown):
+  match num:
+    case 0n:
+      do IO<Cl.Shown>:
+        File.close(file)
+        return Cl.Shown{"\n", ""}
+    case 1n:
+      do IO<Cl.Shown>:
+        pair : File & Result<&1, &1, U32 & String, String> <- File.read_line(file, 4294967295)
+        show.read(pair, path, open => line => do IO<Cl.Shown>:
+          File.close(open)
+          +text : String = line
+          return Cl.Shown{show.fed(String.ends_with(text, "\n"), text), ""})
+    case 2n+more:
+      do IO<Cl.Shown>:
+        pair : File & Result<&1, &1, U32 & String, String> <- File.read_line(file, 4294967295)
+        show.read(pair, path, open => _line => show.line(1n+more, open, path))
+
+# the numbered line of a file opened, or why it was not
+def show.opened(res: Result<&1, &1, U32 & String, File>, num: Nat, +path: String) -> IO(Cl.Shown):
   match res:
     case Fail{(code, why)}:
-      Cl.Shown{"", "episteme: " ++ Sys.err.os(code, why, path)}
-    case Done{text}:
-      Cl.Shown{line.at(String.lines(text),
-        U32.to_nat(Maybe.default(&2, U32, U32.read(num), 0))) ++ "\n", ""}
+      IO.pure(Cl.Shown, Cl.Shown{"", "episteme: " ++ Sys.err.os(code, why, path)})
+    case Done{file}:
+      show.line(num, file, path)
 
 # the line of file:<path>:<line>
 def show.file(got: Maybe<&2, Cl.Cut>) -> IO(Cl.Shown):
@@ -134,8 +172,8 @@ def show.file(got: Maybe<&2, Cl.Cut>) -> IO(Cl.Shown):
       IO.pure(Cl.Shown, Cl.Shown{"", "episteme: a file pointer is file:<path>:<line>"})
     case Some{Cl.Cut{+path, num}}:
       do IO<Cl.Shown>:
-        res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
-        return show.read(res, path, num)
+        res : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+        show.opened(res, U32.to_nat(Maybe.default(&2, U32, U32.read(num), 0)), path)
 
 # run `git --no-lazy-fetch -C <repo> show --stat --patch --end-of-options
 # <hash>`, so a hash is never read as an option and a partial clone never
