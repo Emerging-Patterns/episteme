@@ -322,5 +322,10 @@ turn alone
 pool "$one" 1
 days --author b
 [ "$printed" = "2 " ] && [ "$(left 1)" = 1 ] || fail "an author asked of a reader that ranks nothing: $(cat "$work/out.txt")"
+# an author whose name holds a comma is found by the whole value
+printf '{"id":"c@1","ts":"2026-01-01T00:00:00.000Z","source":"notes:comma/log","author":"Smith, J.","text":"The lamp was lit at dusk."}\n' > "$work/comma.jsonl"
+"$bin" ingest records "$work/comma.jsonl" > /dev/null
+"$bin" ask --filter notes:comma/ --author " Smith, J. " "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask by an author with a comma: $(cat "$work/err.txt")"
+grep -q '^#1: The lamp was lit' "$work/out.txt" || fail "an author with a comma is not found: $(cat "$work/out.txt")"
 
 echo "serve: ok"
