@@ -60,21 +60,26 @@ among the first 4,000 tokens stayed there, and nine in ten of the whole
 answer. So whoever asked is told, and the first question RETRY_S seconds
 later tries the shard again.
 
-A question waits at most WAIT_S seconds for shards that are not in memory.
-Reading a shard for the first time takes about a second, and reading its
-kept state from a hard disk up to a quarter of one, so a question over a
-large source would else take minutes the first time, and the first time
-after a start. A run scores the shards whose states are in memory, then those on
-disk, then reads the ones without a state, those with the best word scores
-first; and as soon as the time left is seen not to be enough for all (hurry)
-it takes the best of both first. Those still unread WAIT_S seconds after the
-question came stand by their words, as if the device had no room for them.
-At least LEAST are read whatever the time. Whoever asked is told how many
-were not read. Those are scored for the question afterwards, while no other
-is being scored (catch_up), so that it has its whole answer when it is asked
-again; their states stay in memory only where there is room, and a question
-that comes meanwhile waits for one shard at most. With WAIT_S 0 a question
-waits for every shard.
+A question does not wait for every shard of a large source. Reading a shard
+for the first time takes about a second, and reading its kept state from a
+hard disk up to a quarter of one, so it would else take minutes the first
+time, and the first time after a start. A run scores the shards whose states
+are in memory, then reads the others, the likeliest to answer first when
+there are more than ENOUGH: those with the best word score, and those with
+the paragraph that holds most of the question (places). It stops SOON
+seconds after the question came if it has read ENOUGH by then, or else once
+it has, and WAIT_S seconds after the question came in any case. Those still
+unread stand by their words, as if the device had no room for them. Over 64
+judged questions of 65 to 739 shards, and 74 about sixteen novels in 448, an
+answer with 96 read held as much of what bears on them as one with every
+shard read, within what chance gives. Of shards without a state WAIT_S is
+enough for 45 to 80, and with 48 read the first five paragraphs held up to 3
+points of recall less. Whoever asked is told how many were not read. Those
+are scored for the question afterwards, while no other is being scored
+(catch_up), so that it has its whole answer when it is asked again; their
+states stay in memory only where there is room, and a question that comes
+meanwhile waits for one shard at most. With WAIT_S 0 a question waits for
+every shard.
 
 The ranking fuses two scores of each paragraph: BM25 (k1 1.2, b 0.75,
 lowercase words, light suffix stemming), and the attention score minus the
@@ -219,7 +224,7 @@ memory is within MARGIN_GB of the limit, since what the process holds beyond
 the tier varies.
 
 env: EPISTEME_HOME, PORT (18112), WARM (1), BUDGET (32000), SHARD_BUDGET (120),
-CACHE_GB (7), GIVE_GB (1), RETRY_S (600), WAIT_S (45), RAM_GB (24), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
+CACHE_GB (7), GIVE_GB (1), RETRY_S (600), WAIT_S (45), ENOUGH (96), RAM_GB (24), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
 F2_STATES ($EPISTEME_HOME/f2/states), F2_SCORES ($EPISTEME_HOME/f2/scores.f2), F2_BOOK ($EPISTEME_HOME/f2/book.f2),
 F2_TAIL (none).
 
@@ -266,7 +271,8 @@ NULL_SCALE = float(os.environ.get("NULL_SCALE", "1.0"))
 GIVE_BYTES = float(os.environ.get("GIVE_GB", "1")) * 1e9
 RETRY = float(os.environ.get("RETRY_S", "600"))
 WAIT = float(os.environ.get("WAIT_S", "45"))
-LEAST = 8  # shards not in memory that a run reads before its time counts
+SOON = 10  # seconds a run goes on for once it has read ENOUGH of the shards that were not in memory
+ENOUGH = int(os.environ.get("ENOUGH", "96"))
 BATCH = int(os.environ.get("BATCH", "8"))
 PASS = min(int(os.environ.get("PASS", "768")), model.TOKENS)
 LOTS_MAX = int(os.environ.get("LOTS", "4"))
@@ -998,9 +1004,11 @@ class Run:
         those in RAM, then the others: a run bigger than the tiers then hits
         what they hold, where a fixed order under LRU evicts each state just
         before it is needed and never hits. In a run that has until some
-        time, the shards without a state come last, the best by their words
-        first, and what is not in memory at that time is left (leave)."""
-        tier = lambda k: 0 if k in STATES.gpu else 1 if k in STATES.ram else 3 if k in new else 2
+        time, more than ENOUGH others are read likeliest first (places);
+        fewer in the run's order, in which their states lie together on a
+        disk, and then those without one, likeliest first. What is unread
+        when the run is late is left (leave)."""
+        tier = lambda k: 0 if k in STATES.gpu else 1 if k in STATES.ram else 2
         self.q, self.many, self.got = q, len(self.shards) > 1, {}
         with META:
             for i, k in enumerate(self.keys):
@@ -1015,13 +1023,14 @@ class Run:
         for i, k in enumerate(self.keys):
             if i not in self.got:
                 self.need.setdefault(k, []).append(i)
-        self.far = {k for k in self.need if not STATES.near(k)} if self.until < math.inf else set()  # those not in memory
-        new = {k for k in self.far if not STATES.kept(k)}
-        self.worth = self.worths() if self.far else {}
-        self.began = None  # when the first of those far was read, until hurry has set the order
+        far = [k for k in self.need if not STATES.near(k)] if self.until < math.inf else []  # those not in memory
+        self.far = set(far)
+        if len(far) <= ENOUGH:
+            far = [k for k in far if not STATES.kept(k)]
+        place = self.places(far) if far else {}
         try:
             with Turn():
-                self.order = sorted(self.need, key=lambda k: (tier(k), -self.worth[k] if k in new else 0))
+                self.order = sorted(self.need, key=lambda k: (tier(k), place.get(k, -1)))
                 self.ahead = 0  # how far into order states have been staged
                 ASKING[self.serial] = self
             while True:
@@ -1030,7 +1039,6 @@ class Run:
                         self.leave()
                     if not self.need:
                         break
-                    self.hurry()
                     self.turn()
         finally:
             with Turn():
@@ -1057,38 +1065,24 @@ class Run:
                 r.got[i] = None
                 r.came["words"] += 1
 
-    def worths(self):
-        """shard key -> how well the shard's words answer the question: the
-        best word score of its paragraphs, of those by an author the
-        question names when it names any"""
-        best = dict.fromkeys(self.keys, -1.0)
-        for s, x, by in zip(self.lot.shard, self.bm, self.lot.authors):
-            if x > best[self.keys[s]] and (not self.who or by in self.who):
-                best[self.keys[s]] = x
-        return best
-
-    def read(self):
-        """how many of the shards that were not in memory the run has scored"""
-        return len(self.far - self.need.keys())
-
-    def hurry(self):
-        """the shards not in memory put in the order of their words, the
-        best first, once those read so far took so long that the time left
-        is not enough for the rest: a run cut short in its own order would
-        have read any of them, and finds no more than one that read none.
-        Until then they are read in the run's order, in which they lie
-        together on a disk"""
-        now, read = time.monotonic(), self.read()
-        if not read:
-            self.began = now
-        elif self.began and (now - self.began) / read * len(self.far & self.need.keys()) > self.until - now:
-            self.order = sorted(self.need, key=lambda k: (k in self.far and k not in STAGED, -self.worth[k]))
-            self.ahead, self.began = 0, None
+    def places(self, keys):
+        """shard key -> its place among keys when the likeliest to answer the
+        question are read first: the better of its places by the best word
+        score of its paragraphs and by how much of the question one of them
+        holds at most, of the paragraphs the question may be answered with"""
+        score, held = {k: () for k in self.keys}, {k: () for k in self.keys}
+        for s, may, x, h in zip(self.lot.shard, self.may, self.bm, self.held):
+            if may:
+                k = self.keys[s]
+                score[k], held[k] = max(score[k], (x,)), max(held[k], (h, x))
+        by = [{k: n for n, k in enumerate(sorted(keys, key=best.get, reverse=True))} for best in (score, held)]
+        return {k: min(place[k] for place in by) for k in keys}
 
     def late(self):
         """whether the run reads no more shards that are not in memory: its
-        time is up, and it read LEAST of them"""
-        return time.monotonic() > self.until and self.read() >= LEAST
+        time is up, or it is SOON seconds old and has read ENOUGH of them"""
+        now = time.monotonic()
+        return now > self.until or now > self.until - WAIT + SOON and len(self.far - self.need.keys()) >= ENOUGH
 
     def leave(self):
         """the shards still not in memory done without their attention
@@ -1200,7 +1194,8 @@ class Run:
         reaches FLOOR; with a since, only paragraphs of a record at or after
         it"""
         lot, out = self.lot, {k: [] for k in self.keys}
-        self.who, self.bm = who, bm25.scores(lot.counts, len(lot.paras), q)
+        self.bm, self.held = bm25.scores(lot.counts, len(lot.paras), q)
+        self.may = [(not who or by in who) and (not since or (ts or "") >= since) for by, ts in zip(lot.authors, lot.times)]
         with META:
             BUSY[0] += 1
         try:
@@ -1219,9 +1214,7 @@ class Run:
         reach = [x >= FLOOR if self.got[lot.paras[i][0]] is not None else self.bm[i] > 0 for i, x in enumerate(att)] if who else None
         used, taken = 0.0, []
         for i in order:
-            if who and (lot.authors[i] not in who or not reach[i]):
-                continue
-            if since and (lot.times[i] or "") < since:
+            if not self.may[i] or who and not reach[i]:
                 continue
             si, label, chars, x, y = lot.paras[i]
             text = said(self.shards[si]["text"][y - chars:y])  # the line less its label
