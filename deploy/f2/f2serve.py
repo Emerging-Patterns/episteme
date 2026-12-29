@@ -736,25 +736,21 @@ def keep(path):
     lengths, then the scores end to end as floats. An empty SCORES does not
     overwrite a file that still names the shards asked about last: rewarm
     and lately read those keys even when made_by has changed (a new F2_TAIL
-    drops the scores themselves, not the shard list). Prior keys absent from
-    SCORES are kept with length 0 so lately still finds them."""
+    drops the scores themselves, not the shard list). Beside them the shards
+    the file before named and ours does not (lately), as many as SCORES
+    holds scores at most: a list of their own, since a key among the scores
+    is a score to recall"""
     with KEEPING:
         with META:
             items, CHANGED[0] = list(SCORES.items()), False
         if not items:
             return
-        prior = []
-        try:
-            if kept(path):
-                prior = kept_scores(path)[0].get("keys") or []
-        except Exception:
-            prior = []
-        have = {tuple(k) for k, _ in items}
-        extras = [tuple(k) for k in prior if tuple(k) not in have]
+        have = {k[0] for k, _ in items}
+        shards = [k for k in lately(path) if k not in have][:SCORES_MAX][::-1]
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        keys = [k for k, _ in items] + extras
-        lens = [len(v) for _, v in items] + [0] * len(extras)
-        said = json.dumps({"by": made_by(), "keys": keys, "lens": lens}).encode()
+        keys = [k for k, _ in items]
+        lens = [len(v) for _, v in items]
+        said = json.dumps({"by": made_by(), "keys": keys, "lens": lens, "shards": shards}).encode()
         body = b"".join(v.tobytes() for _, v in items)
         write(KEPT + struct.pack("<Q", len(said)) + said + body, path)
 
@@ -798,10 +794,11 @@ def lately(path):
     if not kept(path):
         return []
     try:
-        keys = kept_scores(path)[0]["keys"]
+        said = kept_scores(path)[0]
+        shards = said.get("shards", []) + [k[0] for k in said["keys"]]
     except Exception:
         return []
-    return list(dict.fromkeys(k[0] for k in reversed(keys)))
+    return list(dict.fromkeys(reversed(shards)))
 
 
 def rewarm(keys):
