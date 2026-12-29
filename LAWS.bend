@@ -26,7 +26,8 @@
 # laws/ResolveKeepsNamedParagraphs.bend (excerpts),
 # laws/IngestKeepsRecordsThatFit.bend (ingest),
 # laws/QuestionsRunWhileIngestWrites.bend (questions beside an ingest),
-# laws/RecordsInputChanges.bend (records given as JSON lines),
+# laws/RecordsInputChanges.bend (records given as JSON lines;
+# laws/InputIsComparedByNotes.bend says how without a source's shards),
 # laws/LiveKeepsLastVersion.bend (current records: changes and removals;
 # laws/ChangedRecordKeepsItsPlace.bend says where a changed one is kept),
 # laws/RequestAdmitsOnlyLabels.bend (readers and ask;
@@ -80,6 +81,7 @@ import ./laws/FullTailStaysOpen.bend as FullTailStaysOpen
 import ./laws/HitsCountRecalled.bend as HitsCountRecalled
 import ./laws/IngestKeepsRecordsThatFit.bend as IngestKeepsRecordsThatFit
 import ./laws/InputBytesDecodeAsOneText.bend as InputBytesDecodeAsOneText
+import ./laws/InputIsComparedByNotes.bend as InputIsComparedByNotes
 import ./laws/LeadingBlankLinesDropped.bend as LeadingBlankLinesDropped
 import ./laws/LiveKeepsLastVersion.bend as LiveKeepsLastVersion
 import ./laws/LongParaLineIsNoRecord.bend as LongParaLineIsNoRecord

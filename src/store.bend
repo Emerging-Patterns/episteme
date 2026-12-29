@@ -99,10 +99,16 @@
 # them there again, and a note that is there twice says nothing new. A shelf
 # written before there were notes on the shelves is written over.
 # `Store.find(id)` reads `ids/noted` and then the id's shelf, and the log's
-# batches as `Ids.ask` says, the last first (laws/ShowFindsAnyId.bend): a
+# batches as `Ids.asks` lists them, the last first (laws/ShowFindsAnyId.bend): a
 # line at its byte with `File.read_at`, or a batch line by line, of which
-# only a line that opens as a record of the id does is parsed. A log whose
-# batches were written over needs its `ids/` removed, or `--reshard`.
+# only a line that opens as a record of the id does is parsed. `Store.known`
+# reads `ids/noted` and then each shelf that one of an input's ids is on, one
+# in memory at a time, and `Store.lasts` reads the batches `Ids.lines` lists
+# for each id, the same way (laws/InputIsComparedByNotes.bend). Notes of more
+# batches than the log has are given up and written again (`Ids.within`). A
+# log whose batches were written over needs its `ids/` removed, or
+# `--reshard`, before the next ingest of records: one whose note is missing
+# would be taken as new, and be in the shards twice.
 # `Store.left(k)` counts the batches after it by opening `k + 1`,
 # `k + 2`, ... until there is none, and `Store.ready(chars)` is
 # `Packed.ready` of the two. `Store.light` reads, in name order, the directories
@@ -1121,10 +1127,10 @@ def Store.ids.catch.on(ix: I.Index, +top: U32, say: Bool) -> IO(Unit):
       Store.ids.from(U32.is_gt(top, covered), say, U32.inc(covered), top, shelved, notes)
 
 # note the log's batches up to top that are not noted yet
-def Store.ids.catch(top: U32, say: Bool) -> IO(Unit):
+def Store.ids.catch(+top: U32, say: Bool) -> IO(Unit):
   do IO<Unit>:
     ix : I.Index <- Store.ids.index()
-    Store.ids.catch.on(ix, top, say)
+    Store.ids.catch.on(I.Ids.within(top, ix), top, say)
 
 # the notes given up: until the next ingest writes them again an id is
 # looked for in the log. What is on the shelves is then left of these, and
@@ -1205,7 +1211,7 @@ def Store.at.go(tries: Nat, file: File, +off: U32, +max: U32) -> IO(Maybe<&2, R.
 def Store.at(num: U32, off: U32) -> IO(Maybe<&2, R.Record>):
   do IO<Maybe<&2, R.Record>>:
     file : File <- Store.batch.open(num)
-    Store.at.go(4n, file, off, 65536)
+    Store.at.go(5n, file, off, 4096)
 
 # got, else what follows
 def Store.asked.or(got: Maybe<&2, R.Record>, next: Unit -> IO(Maybe<&2, R.Record>)) -> IO(Maybe<&2, R.Record>):
@@ -1228,26 +1234,15 @@ def Store.asked(ask: I.Ask, +id: String, +num: U32) -> IO(Maybe<&2, R.Record>):
         got : Maybe<&2, R.Record> <- Store.at(num, off)
         Store.asked.or(I.Ids.kept(id, got, None{}), _u => Store.seen(id, num))
 
-# what the last record with the id says is current, else what follows
-def Store.find.or(got: Maybe<&2, R.Record>, next: Unit -> IO(Maybe<&2, R.Record>)) -> IO(Maybe<&2, R.Record>):
-  match got:
-    case Some{rec}:
-      IO.pure(Maybe<&2, R.Record>, I.Ids.current(rec))
-    case None{}:
-      next(Unit{})
-
-# the current record with the id in the log's first top batches, the last
-# asked first
-def Store.find.go(top: Nat, +id: String, +covered: U32, +ps: List<&2, I.Place>) -> IO(Maybe<&2, R.Record>):
-  match top:
-    case 0n:
+# the last record with the id in the batches asked, a removal too, or none
+def Store.last(asks: List<&2, I.Asked>, +id: String) -> IO(Maybe<&2, R.Record>):
+  match asks:
+    case Nil{}:
       IO.pure(Maybe<&2, R.Record>, None{})
-    case 1n+rest:
-      +less = rest
-      +num = U32.from_nat(1n+less)
+    case Con{I.Asked{num, ask}, rest}:
       do IO<Maybe<&2, R.Record>>:
-        got : Maybe<&2, R.Record> <- Store.asked(I.Ids.ask(num, covered, ps), id, num)
-        Store.find.or(got, _u => Store.find.go(less, id, covered, ps))
+        got : Maybe<&2, R.Record> <- Store.asked(ask, id, num)
+        Store.asked.or(got, _u => Store.last(rest, id))
 
 # the current record with the id by what its notes tell
 def Store.find.on(known: I.Known, +id: String) -> IO(Maybe<&2, R.Record>):
@@ -1255,7 +1250,9 @@ def Store.find.on(known: I.Known, +id: String) -> IO(Maybe<&2, R.Record>):
     case I.Known{+covered, notes}:
       do IO<Maybe<&2, R.Record>>:
         left : U32 <- Store.left(covered)
-        Store.find.go(U32.to_nat(U32.add(covered, left)), id, covered, I.Ids.places(I.Ids.key(id), notes))
+        got : Maybe<&2, R.Record> <- Store.last(I.Ids.asks(U32.to_nat(U32.add(covered, left)), covered,
+          I.Ids.places(I.Ids.key(id), notes)), id)
+        return I.Ids.now(got)
 
 # the log's current record with the id, or none when it has none or the last
 # one is a removal. `ids/noted` is read before the shelf: notes put on the
@@ -1266,6 +1263,57 @@ def Store.find(+id: String) -> IO(Maybe<&2, R.Record>):
     dir : String <- Store.ids()
     shelf : String <- Store.peek(dir ++ "/" ++ U32.show(I.Ids.shelf(I.Ids.key(id))))
     Store.find.on(I.Ids.told(ix, shelf), id)
+
+# of the notes on some shelves those of the numbers keys, or None when one of
+# the shelves is lost: one shelf in memory at a time
+def Store.shelves.sift(shelves: List<&2, U32>, +dir: String, +keys: List<&2, U32>) -> IO(Maybe<&2, List<&2, I.Note>>):
+  match shelves:
+    case Nil{}:
+      IO.pure(Maybe<&2, List<&2, I.Note>>, Some{[]})
+    case Con{+shelf, rest}:
+      do IO<Maybe<&2, List<&2, I.Note>>>:
+        text : String <- Store.peek(dir ++ "/" ++ U32.show(shelf))
+        +some : Maybe<&2, List<&2, I.Note>> = I.Ids.sift(text, I.Ids.shelved(shelf, keys))
+        more : Maybe<&2, List<&2, I.Note>> <- Store.shelves.sift(rest, dir, keys)
+        return I.Ids.join(some, more)
+
+# the notes on the shelves of the numbers keys, none before there are notes
+# on them
+def Store.shelves.known(shelved: Bool, dir: String, +keys: List<&2, U32>) -> IO(Maybe<&2, List<&2, I.Note>>):
+  match shelved:
+    case False{}:
+      IO.pure(Maybe<&2, List<&2, I.Note>>, Some{[]})
+    case True{}:
+      Store.shelves.sift(I.Ids.homes(keys), dir, keys)
+
+# what an index and the shelves tell of the numbers keys
+def Store.known.on(ix: I.Index, +keys: List<&2, U32>) -> IO(I.Known):
+  match ix:
+    case I.Index{covered, shelved, notes}:
+      do IO<I.Known>:
+        dir : String <- Store.ids()
+        olds : Maybe<&2, List<&2, I.Note>> <- Store.shelves.known(shelved, dir, keys)
+        return I.Ids.with(covered, I.Ids.sift.notes(notes, keys), olds)
+
+# what the notes tell of the ids of the numbers keys: the shelves are gone
+# through once, however many ids there are
+def Store.known(keys: List<&2, U32>) -> IO(I.Known):
+  do IO<I.Known>:
+    ix : I.Index <- Store.ids.index()
+    Store.known.on(ix, keys)
+
+# the last record the log's first covered batches, all of them noted, have of
+# each id, a removal too, notes being those of the ids
+def Store.lasts(ids: List<&2, String>, +covered: U32, +notes: List<&2, I.Note>) -> IO(List<&2, Maybe<&2, R.Record>>):
+  match ids:
+    case Nil{}:
+      IO.pure(List<&2, Maybe<&2, R.Record>>, [])
+    case Con{+id, rest}:
+      do IO<List<&2, Maybe<&2, R.Record>>>:
+        got : Maybe<&2, R.Record> <- Store.last(I.Ids.lines(U32.to_nat(covered), covered,
+          I.Ids.places(I.Ids.key(id), notes)), id)
+        more : List<&2, Maybe<&2, R.Record>> <- Store.lasts(rest, covered, notes)
+        return got <> more
 
 # run `mv -T -- from to`
 def Store.mv(from: String, to: String) -> IO(Result<&1, &1, U32 & String, U32 & (String & String)>):

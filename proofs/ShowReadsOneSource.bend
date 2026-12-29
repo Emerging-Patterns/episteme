@@ -301,11 +301,21 @@ def after_filled(bs, m, hm, hb):
         case (fb, fr):
           after_filled(rest, L.Live.next(m, b), SH.next_filled(m, b, hm, fb), fr)
 
-def Laws.show_shards(cap, id, bs, hc, hf):
-  %Equal.sym(List<&2, R.Record>, L.Live.held(S.Shard.pack(cap, 1, D1.after(bs, []))), D1.after(bs, []),
-    GB.held_pack(cap, 1, D1.after(bs, []), after_counted(bs, [], Unit{}, hc),
-      after_filled(bs, [], Unit{}, hf), P1.apart_distinct(D1.after(bs, []), after_distinct(bs, [], {==}))))
-    : {L.Live.pick(id, _) == L.Live.find(id, D1.flat(bs)) : Maybe<&2, R.Record>}
+# the records a source's shards hold are its current ones
+def held_after(
+  +cap: U32,
+  +bs: List<&2, List<&2, R.Record>>,
+  hc: D1.counted_all(bs),
+  hf: D1.filled_all(bs)
+) -> {L.Live.held(S.Shard.pack(cap, 1, D1.after(bs, []))) == D1.after(bs, []) : List<&2, R.Record>}:
+  GB.held_pack(cap, 1, D1.after(bs, []), after_counted(bs, [], Unit{}, hc),
+    after_filled(bs, [], Unit{}, hf), P1.apart_distinct(D1.after(bs, []), after_distinct(bs, [], {==})))
+
+# the first of these with an id is the one the batches give in log order
+def pick_after(
+  +id: String,
+  +bs: List<&2, List<&2, R.Record>>
+) -> {L.Live.pick(id, D1.after(bs, [])) == L.Live.find(id, D1.flat(bs)) : Maybe<&2, R.Record>}:
   Equal.trans(Maybe<&2, R.Record>, L.Live.pick(id, D1.after(bs, [])), D1.first(id, D1.after(bs, [])),
     L.Live.find(id, D1.flat(bs)), pick_first(id, D1.after(bs, [])),
     Equal.trans(Maybe<&2, R.Record>, D1.first(id, D1.after(bs, [])),
@@ -314,6 +324,12 @@ def Laws.show_shards(cap, id, bs, hc, hf):
       Equal.sym(Maybe<&2, R.Record>, L.Live.find(id, D1.flat(bs)),
         Bool.pick(Maybe<&2, R.Record>, L.Live.has(id, D1.flat(bs)), L.Live.find(id, D1.flat(bs)), None{}),
         find_end(L.Live.has(id, D1.flat(bs)), id, D1.flat(bs), {==}))))
+
+def Laws.show_shards(cap, id, bs, hc, hf):
+  %Equal.sym(List<&2, R.Record>, L.Live.held(S.Shard.pack(cap, 1, D1.after(bs, []))), D1.after(bs, []),
+    held_after(cap, bs, hc, hf))
+    : {L.Live.pick(id, _) == L.Live.find(id, D1.flat(bs)) : Maybe<&2, R.Record>}
+  pick_after(id, bs)
 
 # the record of the shards or of what waits, once the shards' is the one of
 # the log before it
