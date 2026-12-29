@@ -7,16 +7,18 @@
 # size, in source order, and on stderr how many log batches they do not hold
 # yet, if any (`Packed.left`, laws/QuestionsRunWhileIngestWrites.bend): its records (items holding their record's
 # paragraph 1), its paragraphs (the items' paragraphs) and the shards whose
-# `sources` hold it. `episteme show <id>[#<n>]` prints the current record of
-# the log with the id, `Live.find` (laws/LiveKeepsLastVersion.bend): the last
-# record with it, and none when that one is a removal (the text after the
-# last `#` is a paragraph number when it reads as one). When the id names a
+# `sources` hold it. `episteme show <id>[#<n>]` prints the last record with the
+# id that a source holds, and none when no source does
+# (laws/ShowFindsWhatASourceHolds.bend). `<id>#<n>` is the record whose id is
+# all of that, when there is one, else paragraph `n`
+# (laws/ShowWantsIdAndParagraph.bend). When the id names a
 # source (`Live.source`) that has shards of the configured size, it reads
 # only those and the log's batches they do not hold yet, and takes
-# `Live.latest` of their records, which
-# is the same record (laws/ShowReadsOneSource.bend); otherwise it reads the
-# line of the log an ingest noted for the id, and the batches not noted yet,
-# for the same record again (`Store.find`, laws/ShowFindsAnyId.bend). It
+# `Live.latest` of their records, the source's current one
+# (laws/ShowReadsOneSource.bend); otherwise, or when that source has none, it
+# reads the line of the log an ingest noted for the id, and the batches not
+# noted yet (`Store.find`, laws/ShowFindsAnyId.bend), and, when that line
+# removes the id from its source, the batches that have the id. It
 # prints the record as `Excerpt.render` writes one excerpt, with all its
 # paragraphs or paragraph `n`; then, for a `ptr` of `file:<path>:<line>`, that
 # line of the file, one line of it in memory at a time, and for
@@ -225,57 +227,85 @@ def show.rec(ps: List<&2, P.Para>, +rec: R.Record, +arg: String) -> IO(Result<&2
             return Done{show.ahead(E.Excerpt.render([E.Ex{rec, pa <> rest}]), sh)}
 
 # the wanted record or paragraph
-def show.found(got: Maybe<&2, R.Record>, num: Maybe<&2, U32>, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
+def show.found(got: Maybe<&2, Cl.Got>, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
   match got:
     case None{}:
       IO.pure(Result<&2, &2, String, Cl.Shown>, Fail{"no record " ++ arg})
-    case Some{+rec}:
+    case Some{Cl.Got{+rec, num}}:
       match rec:
         case R.Record{_id, _ts, _source, _author, _thread, _parent, paras, _ptr}:
           show.rec(Cl.Cli.picked(num, paras), rec, arg)
 
-# the record with the id among those a source's shards hold and the ones
-# of the log's batches not packed yet, or the log's when the source has no
-# shards
-def show.held(+ss: List<&2, S.Shard>, waiting: List<&2, R.Record>, +id: String) -> IO(Maybe<&2, R.Record>):
-  match ss:
+# the record the log has for each of the ids wanted
+def show.finds(wants: List<&2, Cl.Want>) -> IO(List<&2, Maybe<&2, R.Record>>):
+  match wants:
     case Nil{}:
-      St.Store.find(id)
-    case Con{sh, rest}:
-      IO.pure(Maybe<&2, R.Record>, L.Live.latest(id, waiting, L.Live.held(sh <> rest)))
+      IO.pure(List<&2, Maybe<&2, R.Record>>, [])
+    case Con{Cl.Want{id, _num}, rest}:
+      do IO<List<&2, Maybe<&2, R.Record>>>:
+        got : Maybe<&2, R.Record> <- St.Store.find(id)
+        more : List<&2, Maybe<&2, R.Record>> <- show.finds(rest)
+        return got <> more
 
-# the current record with the id: from the shards of the source it names
-# when it names one, and the log's batches not packed yet, else where the
-# log holds its last one
-def show.lookup(src: Maybe<&2, String>, +cap: U32, +id: String) -> IO(Maybe<&2, R.Record>):
+# the first of the wanted that the log has
+def show.find(+wants: List<&2, Cl.Want>) -> IO(Maybe<&2, Cl.Got>):
+  do IO<Maybe<&2, Cl.Got>>:
+    finds : List<&2, Maybe<&2, R.Record>> <- show.finds(wants)
+    return Cl.Cli.chosen(wants, finds)
+
+# the record a source has for each of the ids wanted, among those its shards
+# hold and the ones of the log's batches not packed yet
+def show.near(
+  wants: List<&2, Cl.Want>,
+  +waiting: List<&2, R.Record>,
+  +held: List<&2, R.Record>
+) -> List<&2, Maybe<&2, R.Record>>:
+  match wants:
+    case Nil{}:
+      []
+    case Con{Cl.Want{id, _num}, rest}:
+      L.Live.latest(id, waiting, held) <> show.near(rest, waiting, held)
+
+# got, else the first of the wanted that the log has
+def show.or(got: Maybe<&2, Cl.Got>, wants: List<&2, Cl.Want>) -> IO(Maybe<&2, Cl.Got>):
+  match got:
+    case Some{one}:
+      IO.pure(Maybe<&2, Cl.Got>, Some{one})
+    case None{}:
+      show.find(wants)
+
+# the first of the wanted: from the shards of the source their ids name, when
+# they name one, and the log's batches not packed yet, else, as when it has
+# none of them, where the log has the last one that a source holds still
+def show.lookup(src: Maybe<&2, String>, +cap: U32, +wants: List<&2, Cl.Want>) -> IO(Maybe<&2, Cl.Got>):
   match src:
     case None{}:
-      St.Store.find(id)
-    case Some{named}:
-      do IO<Maybe<&2, R.Record>>:
+      show.find(wants)
+    case Some{+named}:
+      do IO<Maybe<&2, Cl.Got>>:
         +mark : U32 <- St.Store.mark(cap)
         left : U32 <- St.Store.left(mark)
         waiting : List<&2, R.Record> <- St.Store.waiting(U32.to_nat(left), U32.inc(mark))
         dir : String <- St.Store.src(cap, named)
         ss : List<&2, S.Shard> <- St.Store.held(dir)
-        show.held(ss, waiting, id)
+        show.or(Cl.Cli.chosen(wants, show.near(wants, S.Shard.only(named, waiting), L.Live.held(ss))), wants)
 
-# the record or paragraph a Want names, or the refusal of one that names none
-def show.want(got: Result<&2, &2, String, Cl.Want>, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
-  match got:
-    case Fail{why}:
-      IO.pure(Result<&2, &2, String, Cl.Shown>, Fail{why})
-    case Done{Cl.Want{+id, num}}:
+# the first of the wanted, or the refusal when an argument wants nothing
+def show.want(wants: List<&2, Cl.Want>, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
+  match wants:
+    case Nil{}:
+      IO.pure(Result<&2, &2, String, Cl.Shown>, Fail{"show needs an id"})
+    case Con{want, rest}:
       do IO<Result<&2, &2, String, Cl.Shown>>:
         cfg : St.Config <- St.Store.config()
         cap : U32 <- St.Store.cap(cfg)
-        got : Maybe<&2, R.Record> <- show.lookup(L.Live.source(id), cap, id)
-        show.found(got, num, arg)
+        got : Maybe<&2, Cl.Got> <- show.lookup(L.Live.source(arg), cap, want <> rest)
+        show.found(got, arg)
 
 # a record, or one paragraph of it, and what its pointer points at; or the
 # refusal when there is none
 def show.record(+arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
-  show.want(Cl.Cli.named(Cl.Cli.want(arg)), arg)
+  show.want(Cl.Cli.wants(arg), arg)
 
 # a run file's text, or the refusal when it was not read
 def show.ran(res: Result<&1, &1, U32 & String, String>, arg: String) -> Result<&2, &2, String, Cl.Shown>:
@@ -441,8 +471,8 @@ def ingest.pick(records: Maybe<&2, Shake.Matched>) -> IO(Unit):
     case None{}:
       IO.pure(Unit, Unit{})
 
-# a reshard; else the shards caught up with the log, then the records
-# input
+# a reshard; else the notes given up if some were lost, the shards and the
+# notes caught up with the log, then the records input
 def ingest.locked(reshard: Bool, +found: Shake.Matched) -> IO(Unit):
   match reshard:
     case True{}:
@@ -451,6 +481,7 @@ def ingest.locked(reshard: Bool, +found: Shake.Matched) -> IO(Unit):
         IO.print("reshard: " ++ U32.show(n) ++ " shards")
     case False{}:
       do IO<Unit>:
+        St.Store.ids.mend()
         In.Ingest.caught(True{})
         ingest.pick(Shake.sub_of(found, "records"))
 

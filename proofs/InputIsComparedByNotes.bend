@@ -1372,7 +1372,7 @@ def last_step(
   +log: List<&2, F.Batch>,
   n: {F.lines(num, log) == ls : List<&2, F.Line>},
   b: F.begun(ls, ls),
-  m: {F.among(num, List.append(&2, U32, news, olds)) == True{} : Bool},
+  m: {Bool.or(U32.is_gt(num, covered), F.among(num, List.append(&2, U32, news, olds))) == True{} : Bool},
   h: {last(id, covered, P2.known(I.Ids.key(id), news, olds, log), rest) == raw(id, F.flat(rest)) : Maybe<&2, R.Record>}
 ) -> {last(id, covered, P2.known(I.Ids.key(id), news, olds, log), F.Batch{num, ls} <> rest)
     == raw(id, F.flat(F.Batch{num, ls} <> rest)) : Maybe<&2, R.Record>}:
@@ -1389,8 +1389,7 @@ def last_step(
       : Maybe<&2, R.Record>}
   %Equal.sym(Maybe<&2, R.Record>,
     F.found(I.Ids.ask(num, covered, P2.known(I.Ids.key(id), news, olds, log)), id, ls), F.whole(id, ls, None{}),
-    P2.found_whole(U32.is_gt(num, covered), id, covered, num, ls, news, olds, log, {==}, n, b,
-      M2.or_t(U32.is_gt(num, covered), F.among(num, List.append(&2, U32, news, olds)), m)))
+    P2.found_whole(U32.is_gt(num, covered), id, covered, num, ls, news, olds, log, {==}, n, b, m))
     : {F.either(R.Record, _, last(id, covered, P2.known(I.Ids.key(id), news, olds, log), rest))
       == F.either(R.Record, F.whole(id, ls, None{}), last(id, covered, P2.known(I.Ids.key(id), news, olds, log), rest))
       : Maybe<&2, R.Record>}
@@ -1422,7 +1421,8 @@ def last_raw(id, covered, news, olds, bs, log, hn, hb, hm):
                 case (_g, mm):
                   match mm:
                     case (m, ms):
-                      last_step(id, covered, news, olds, num, ls, rest, log, n, b, m,
+                      last_step(id, covered, news, olds, num, ls, rest, log, n, b,
+                        M2.or_t(U32.is_gt(num, covered), F.among(num, List.append(&2, U32, news, olds)), m),
                         last_raw(id, covered, news, olds, rest, log, ns, br, ms))
 
 # an id no batch has a place for is in none of those noted

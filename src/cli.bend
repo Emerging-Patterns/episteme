@@ -150,22 +150,6 @@ def Cli.stat.light(sized: Maybe<&2, Nat>, +shard: S.Shard, recs: U32, sts: List<
 type Want is Data:
   Want{id: String, num: Maybe<&2, U32>}
 
-# the id and number when the number read, else the whole argument
-def Cli.want.num(got: Maybe<&2, U32>, id: String, arg: String) -> Want:
-  match got:
-    case Some{num}:
-      Want{id, Some{num}}
-    case None{}:
-      Want{arg, None{}}
-
-# the id and number of a cut at the last "#", when the number is one
-def Cli.want.cut(got: Maybe<&2, Cut>, +arg: String) -> Want:
-  match got:
-    case None{}:
-      Want{arg, None{}}
-    case Some{Cut{id, num}}:
-      Cli.want.num(U32.read(num), id, arg)
-
 # the reversed pieces as the text before the last piece and the last piece
 def Cli.cut.parts(rev: List<&2, String>, +sep: Char) -> Maybe<&2, Cut>:
   match rev:
@@ -180,20 +164,48 @@ def Cli.cut.parts(rev: List<&2, String>, +sep: Char) -> Maybe<&2, Cut>:
 def Cli.cut.last(+str: String, +sep: Char) -> Maybe<&2, Cut>:
   Cli.cut.parts(List.reverse(&2, String, String.split(str, sep)), sep)
 
-# `<id>` or `<id>#<n>` as a Want
-def Cli.want(+arg: String) -> Want:
-  Cli.want.cut(Cli.cut.last(arg, '#'), arg)
+# the paragraph that a cut argument names: none when its number is none or
+# there is no id before it
+def Cli.wants.num(num: Maybe<&2, U32>, id: String) -> List<&2, Want>:
+  match num id:
+    case Some{n} SCon{chr, rest}:
+      [Want{SCon{chr, rest}, Some{n}}]
+    case _ _:
+      []
 
-# a wanted record, or the refusal when its id is "": no record has that id
-# (laws/ShowWantsIdAndParagraph.bend), and every shard would be read for it
-def Cli.named(wt: Want) -> Result<&2, &2, String, Want>:
-  match wt:
-    case Want{id, num}:
-      match id:
-        case SNil{}:
-          Fail{"show needs an id"}
-        case SCon{chr, rest}:
-          Done{Want{SCon{chr, rest}, num}}
+# the paragraph that an argument cut at its last "#" names, if it does
+def Cli.wants.cut(got: Maybe<&2, Cut>) -> List<&2, Want>:
+  match got:
+    case None{}:
+      []
+    case Some{Cut{id, num}}:
+      Cli.wants.num(U32.read(num), id)
+
+# what an argument may name, the first there is being meant: the record whose
+# id is all of it, then, for `<id>#<n>`, the paragraph of the id. "" names
+# nothing: no record has that id (laws/ShowWantsIdAndParagraph.bend), and
+# every shard would be read for it
+def Cli.wants(arg: String) -> List<&2, Want>:
+  match arg:
+    case SNil{}:
+      []
+    case SCon{+chr, +rest}:
+      Want{SCon{chr, rest}, None{}} <> Cli.wants.cut(Cli.cut.last(SCon{chr, rest}, '#'))
+
+# a record and the number of the paragraph wanted of it, if one was named
+type Got is Data:
+  Got{rec: R.Record, num: Maybe<&2, U32>}
+
+# the first of the wanted that there is, finds being what was found for the id
+# of each
+def Cli.chosen(wants: List<&2, Want>, finds: List<&2, Maybe<&2, R.Record>>) -> Maybe<&2, Got>:
+  match wants finds:
+    case Con{Want{_id, num}, _ws} Con{Some{rec}, _fs}:
+      Some{Got{rec, num}}
+    case Con{_want, ws} Con{None{}, fs}:
+      Cli.chosen(ws, fs)
+    case _ _:
+      None{}
 
 # True when the text starts with "."
 def Cli.dot(str: String) -> Bool:

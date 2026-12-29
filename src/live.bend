@@ -4,7 +4,8 @@
 # pointer is "removed". The current records of a list are the last record of
 # each id, unless that one is a removal; a source's shards hold its current
 # records, a changed one where its earlier version was (`Live.next`), and
-# `show` finds the current record of an id. A batch that
+# `show` finds the last record of an id that is current in its source
+# (`Live.anywhere`). A batch that
 # changes a record holds a removal of its id ahead of the new version, so a
 # batch of a source that changes or removes a record holds a removal. Pure:
 # no IO.
@@ -113,6 +114,36 @@ def Live.find(+id: String, xs: List<&2, R.Record>) -> Maybe<&2, R.Record>:
     case Con{+x, +rest}:
       Live.found.at(String.eq(Live.id(x), id), _u => Live.has(Live.id(x), rest),
         Live.gone(x), x, Live.find(id, rest))
+
+# --- an id that several sources have ---
+
+# True when some record of xs is of the source
+def Live.sourced(+src: String, xs: List<&2, R.Record>) -> Bool:
+  match xs:
+    case Nil{}:
+      False{}
+    case Con{x, rest}:
+      Bool.or(String.eq(S.Shard.src(x), src), Live.sourced(src, rest))
+
+# what the records after rec give, else rec unless its source is done with it
+def Live.anywhere.or(after: Maybe<&2, R.Record>, past: Bool, rec: R.Record) -> Maybe<&2, R.Record>:
+  match after past:
+    case Some{later} _:
+      Some{later}
+    case None{} True{}:
+      None{}
+    case None{} False{}:
+      Some{rec}
+
+# of the records xs with one id, in log order, the last that its source holds
+# still: it is no removal, and no later one is of its source. None when no
+# source holds the id
+def Live.anywhere(xs: List<&2, R.Record>) -> Maybe<&2, R.Record>:
+  match xs:
+    case Nil{}:
+      None{}
+    case Con{+x, +rest}:
+      Live.anywhere.or(Live.anywhere(rest), Bool.or(Live.gone(x), Live.sourced(S.Shard.src(x), rest)), x)
 
 # --- records by their ids ---
 

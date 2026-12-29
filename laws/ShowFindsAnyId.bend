@@ -1,6 +1,7 @@
 # `episteme show <id>` prints the record of the log's last batch that has the
-# id, or says there is none when that one is a removal, for an id that names
-# no source too, and reads one line of the log for it, not the log.
+# id, for an id that names no source too, and reads one line of the log for
+# it, not the log. When that one is a removal, another source may hold the id
+# still (laws/ShowFindsWhatASourceHolds.bend).
 #
 # An id that does not name its source (laws/ShowReadsOneSource.bend) says
 # nothing of where its records are. An ingest notes it: for every line of a
@@ -27,7 +28,8 @@
 # is behind. Without notes, or without the id's shelf when there are notes on
 # the shelves, no batch is taken as noted and the log is read
 # (`lost_notes_read_the_log`): a file of notes cut short is none
-# (`cut_example`). The notes hold nothing that is not in the log, whose
+# (`cut_example`). The next ingest writes such notes again
+# (laws/LostNotesAreWrittenAgain.bend). The notes hold nothing that is not in the log, whose
 # batches are never changed, and `ingest --reshard` writes them all again.
 #
 # Trusted, not proved: src/store.bend reads and writes a batch's lines as

@@ -533,19 +533,15 @@ for ts in '29/12/2026 07:01:02.123Z' '2026-12-29 07:01:02.123Z' '2026-12-29T7:01
   [ "$(batches)" = "$n" ] || fail "the time $ts appended a batch"
 done
 # show reads only the shards of the source an id names: with a log batch
-# unreadable it still finds a record, and still says a removed one is gone
+# unreadable it still finds a record
 chmod 000 "$log/00000001.jsonl"
 "$bin" show 'note:x@one' > "$work/out.txt" || fail "show from the source's shards failed"
 grep -q '^#1: The lamp is dim and low.$' "$work/out.txt" || fail "show from the shards: $(cat "$work/out.txt")"
-rc=0; "$bin" show 'note:x@two' > /dev/null 2>&1 || rc=$?
-[ "$rc" = 1 ] || fail "show from the shards of a removed record exited $rc, not 1"
 chmod 644 "$log/00000001.jsonl"
 
 # an id that is none is refused, and no shard is read for it
-for id in '' '#3'; do
-  rc=0; "$bin" show "$id" > "$work/out.txt" 2>&1 || rc=$?
-  [ "$rc" = 1 ] && [ "$(cat "$work/out.txt")" = "episteme: show needs an id" ] || fail "show '$id': exit $rc, $(cat "$work/out.txt")"
-done
+rc=0; "$bin" show '' > "$work/out.txt" 2>&1 || rc=$?
+[ "$rc" = 1 ] && [ "$(cat "$work/out.txt")" = "episteme: show needs an id" ] || fail "show '': exit $rc, $(cat "$work/out.txt")"
 
 mkdir "$EPISTEME_HOME/lock"
 rc=0; "$bin" ingest records "$work/in2.jsonl" > /dev/null 2>&1 || rc=$?
@@ -646,7 +642,7 @@ EPISTEME_HOME=$work/killed "$bin" ingest 2> /dev/null
 again "the ingest after one killed"
 diff -r "$work/whole/ids" "$work/killed/ids" || fail "the notes after an ingest killed as it packs a source again"
 # many notes go on the shelves; a shelf that is lost or cut short is not
-# taken at its word, and a reshard writes them all again
+# taken at its word, and a reshard writes them all again as well
 seq 8100 | awk '{printf "{\"id\":\"n%d\",\"ts\":\"2026-01-01T00:00:00.000Z\",\"source\":\"chat:c\",\"text\":\"Note %d.\"}\n", $1, $1}' > "$work/n.jsonl"
 "$bin" ingest records "$work/n.jsonl" > /dev/null
 [ "$(ls "$ids" | wc -l)" = 65 ] && [ "$(wc -l < "$ids/noted")" = 2 ] || fail "8,100 records gave the notes $(ls "$ids")"
@@ -662,14 +658,26 @@ say m8 chat:b 'The eighth, d\u00f9sk \ud83d\ude00.' > "$work/m4.jsonl"
 [ "$(shown n1 n77 n8100 n8101 | grep -v '^###* ')" = "$(printf '#1: Note 1.\n#1: Note 77.\n#1: Note 8100.\n'; none n8101)" ] || fail "records of many: $(shown n1 n77 n8100 n8101)"
 said "notes on shelves and on none"
 cp -r "$ids" "$work/ids.shelves"
+"$bin" ingest 2> "$work/err.txt"
+[ ! -s "$work/err.txt" ] && diff -r "$work/ids.shelves" "$ids" || fail "an ingest with no note lost: $(cat "$work/err.txt")"
+# until the next ingest finds one shelf or all of them so, and notes the log
+# from its first batch on
+noted_all() { cat "$1"/* | grep ' .* ' | sort; }
 for lost in 'rm' 'truncate -s 0' 'truncate -s -9'; do
-  rm -rf "$ids"; cp -r "$work/ids.shelves" "$ids"
-  for shelf in "$ids"/[0-9]*; do $lost "$shelf"; done
-  said "shelves after $lost"
-  [ "$(shown n77 n8101 | grep -v '^###* ')" = "$(echo '#1: Note 77.'; none n8101)" ] || fail "records of many after $lost: $(shown n77 n8101)"
+  for which in '[0-9]*' 63 0; do
+    rm -rf "$ids"; cp -r "$work/ids.shelves" "$ids"
+    for shelf in "$ids"/$which; do $lost "$shelf"; done
+    said "shelves $which after $lost"
+    [ "$(shown n77 n8101 | grep -v '^###* ')" = "$(echo '#1: Note 77.'; none n8101)" ] || fail "records of many after $lost: $(shown n77 n8101)"
+    "$bin" ingest 2> "$work/err.txt"
+    [ "$(cat "$work/err.txt")" = "$(printf 'episteme: %s\n' 'a file under ids/ is lost or cut short, all of them are written again' "noting the ids of log batches 1 to $(ls "$log" | wc -l)")" ] \
+      || fail "an ingest after shelves $which and $lost said: $(cat "$work/err.txt")"
+    [ "$(ls "$ids" | wc -l)" = 65 ] && [ "$(noted_all "$ids")" = "$(noted_all "$work/ids.shelves")" ] || fail "the notes an ingest wrote again after shelves $which and $lost"
+  done
 done
+said "shelves written again"
 # records are compared with what the notes find of them as with the shards,
-# which a run reads when a shelf is lost: the same one, a changed one, one
+# which a run reads when a shelf cannot be read: the same one, a changed one, one
 # removed before, one that moved to another source and one in both, and new
 # ones, of three sources
 rm -rf "$ids"; cp -r "$work/ids.shelves" "$ids"
@@ -677,7 +685,7 @@ rm -rf "$ids"; cp -r "$work/ids.shelves" "$ids"
   say m4 chat:a 'The fourth again.'; say m5 chat:a 'The fifth is back.'; say m9 chat:a 'The ninth.'
   say m5 chat:b 'The fifth moved.'; say m8 chat:b 'The eighth changed.'; } > "$work/m9.jsonl"
 for how in notes shards; do cp -r "$EPISTEME_HOME" "$work/by-$how"; done
-truncate -s 0 "$work/by-shards/ids"/[0-9]*
+sed -i '1i none' "$work/by-shards/ids"/[0-9]*
 for how in notes shards; do
   for run in 1 2; do EPISTEME_HOME=$work/by-$how "$bin" ingest records "$work/m9.jsonl"; done > "$work/by-$how.txt"
 done
@@ -695,6 +703,54 @@ said "records compared by the notes"
 cp -r "$ids" "$work/ids.last"
 "$bin" ingest --reshard > /dev/null 2>&1
 said "notes written again"
-[ "$(cat "$ids"/[0-9]* "$ids/noted" | grep ' .* ' | sort)" = "$(cat "$work/ids.last"/* | grep ' .* ' | sort)" ] || fail "a reshard gave other notes"
+[ "$(noted_all "$ids")" = "$(noted_all "$work/ids.last")" ] || fail "a reshard gave other notes"
+# an id that the source which had it last gave up is another's still, by the
+# notes, a batch not noted yet and none, and for an id that names that source;
+# when none holds it there is none
+{ say m5 chat:b 'The fifth moved.'; say m2 chat:b 'The second of b.'; say chat:b@n chat:b 'Of b.'; } > "$work/m11.jsonl"
+"$bin" ingest records "$work/m11.jsonl" > /dev/null
+rm -rf "$work/before"; cp -r "$EPISTEME_HOME/shards" "$work/before"
+say chat:b@n chat:c 'Of c.' | "$bin" ingest records - > /dev/null
+of_b() { [ "$(shown chat:b@n | tail -n 1)" = '#1: Of b.' ] || fail "an id in the source it names and a later one, $1: $(shown chat:b@n)"; }
+of_b packed
+rm -rf "$EPISTEME_HOME/shards"; cp -r "$work/before" "$EPISTEME_HOME/shards"
+of_b waiting
+"$bin" ingest 2> /dev/null
+cp -r "$ids" "$work/ids.held"
+"$bin" ingest records --complete "$work/m4.jsonl" > "$work/recs.txt"
+[ "$(cat "$work/recs.txt")" = "chat:b: 3 records" ] || fail "three records removed gave: $(cat "$work/recs.txt")"
+still() {
+  [ "$(shown m5 m2 chat:b@n | grep -v '^###')" = "$(printf '## chat:a\n#1: The fifth.\n## chat:a\n#1: The changed.\n## chat:c\n#1: Of c.')" ] \
+    || fail "ids another source holds still, $1: $(shown m5 m2 chat:b@n)"
+}
+still "by the notes"
+rm -rf "$ids"; cp -r "$work/ids.held" "$ids"
+still "a batch not noted"
+rm -rf "$ids"
+still "nothing noted"
+grep -v '"m5"' "$work/m2.jsonl" | "$bin" ingest records --complete - > /dev/null 2>&1
+[ "$(shown m5)" = "$(none m5)" ] || fail "an id that two sources gave up: $(shown m5)"
+# an id that ends as a paragraph's name does: the record with the whole id
+# wins, and when there is none the paragraph is shown
+{ say k5 chat:d 'One.\n\nTwo of k5.\n\nThree.'; say chat:d@k chat:d 'One.\n\nTwo of k.'; } > "$work/d1.jsonl"
+{ cat "$work/d1.jsonl"; say 'k5#2' chat:d 'The record k5#2.'; say 'chat:d@k#2' chat:d 'The record k#2.'; say '#3' chat:d 'The record #3.'; } > "$work/d2.jsonl"
+"$bin" ingest records "$work/d2.jsonl" > /dev/null
+[ "$(shown 'k5#2' 'k5#3' 'k5#2#1' 'k5#2#2' 'chat:d@k#2' 'chat:d@k#1' '#3' '#4' | grep -v '^##')" = "$(
+  printf '#1: The record k5#2.\n#3: Three.\n#1: The record k5#2.\nepisteme: no paragraph k5#2#2\nexit 1\n#1: The record k#2.\n#1: One.\n#1: The record #3.\n'
+  none '#4')" ] || fail "ids that end in a number: $(shown 'k5#2' 'k5#3' 'k5#2#1' 'k5#2#2' 'chat:d@k#2' 'chat:d@k#1' '#3' '#4')"
+"$bin" ingest records --complete "$work/d1.jsonl" > /dev/null
+[ "$(shown 'k5#2' 'chat:d@k#2' | grep -v '^##')" = "$(printf '#2: Two of k5.\n#2: Two of k.')" ] || fail "paragraphs once no record has the whole id: $(shown 'k5#2' 'chat:d@k#2')"
+# a record that comes again without a removal, as when its note is taken away
+# by hand, is in the shards twice; a reshard packs its last version alone,
+# where the first was
+twice() { EPISTEME_HOME=$work/twice "$bin" "$@" 2> /dev/null; }
+texts() { grep -ho '"The [^"]*"' "$work/twice/shards"/*/s/tail.json | tr '\n' ' '; }
+mkdir "$work/twice"; cp "$EPISTEME_HOME/config.json" "$work/twice/config.json"
+{ say a1 s 'The lamp is lit.'; say a2 s 'The door is shut.'; } | twice ingest records - > /dev/null
+sed -i 3d "$work/twice/ids/noted"
+{ say a1 s 'The lamp is out.'; say a3 s 'The sill is wet.'; } | twice ingest records - > /dev/null
+[ "$(texts)" = '"The lamp is lit." "The door is shut." "The lamp is out." "The sill is wet." ' ] || fail "a record that came again without a removal: $(texts)"
+twice ingest --reshard > /dev/null
+[ "$(texts)" = '"The lamp is out." "The door is shut." "The sill is wet." ' ] || fail "a reshard of a record that came again: $(texts)"
 
 echo "smoke: ok"

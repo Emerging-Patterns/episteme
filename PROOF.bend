@@ -38,6 +38,7 @@ import ./proofs/InputIsComparedByNotes.bend as PInputIsComparedByNotes
 import ./proofs/LeadingBlankLinesDropped.bend as PLeadingBlankLinesDropped
 import ./proofs/LiveKeepsLastVersion.bend as PLiveKeepsLastVersion
 import ./proofs/LongParaLineIsNoRecord.bend as PLongParaLineIsNoRecord
+import ./proofs/LostNotesAreWrittenAgain.bend as PLostNotesAreWrittenAgain
 import ./proofs/MakeNeedsAParagraph.bend as PMakeNeedsAParagraph
 import ./proofs/MedianAndMax.bend as PMedianAndMax
 import ./proofs/MedianAndMaxOfTimes.bend as PMedianAndMaxOfTimes
@@ -74,6 +75,7 @@ import ./proofs/RankedReadNamesShard.bend as PRankedReadNamesShard
 import ./proofs/RequestAdmitsOnlyLabels.bend as PRequestAdmitsOnlyLabels
 import ./proofs/RunFilesHoldEverySource.bend as PRunFilesHoldEverySource
 import ./proofs/RunNoticeNamesShards.bend as PRunNoticeNamesShards
+import ./proofs/ReshardHoldsAnIdOnce.bend as PReshardHoldsAnIdOnce
 import ./proofs/ResolveCountsUnknownLabels.bend as PResolveCountsUnknownLabels
 import ./proofs/ResolveKeepsNamedParagraphs.bend as PResolveKeepsNamedParagraphs
 import ./proofs/SchemaAdmitsShardLabels.bend as PSchemaAdmitsShardLabels
@@ -92,6 +94,7 @@ import ./proofs/ShardSourcesSorted.bend as PShardSourcesSorted
 import ./proofs/ShardsGiveBackRecords.bend as PShardsGiveBackRecords
 import ./proofs/ShowFindsAnyId.bend as PShowFindsAnyId
 import ./proofs/ShowFindsRecordAndParagraphs.bend as PShowFindsRecordAndParagraphs
+import ./proofs/ShowFindsWhatASourceHolds.bend as PShowFindsWhatASourceHolds
 import ./proofs/ShowReadsOneSource.bend as PShowReadsOneSource
 import ./proofs/ShowReadsRunFiles.bend as PShowReadsRunFiles
 import ./proofs/ShowRunsCommandOutput.bend as PShowRunsCommandOutput

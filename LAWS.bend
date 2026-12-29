@@ -85,6 +85,7 @@ import ./laws/InputIsComparedByNotes.bend as InputIsComparedByNotes
 import ./laws/LeadingBlankLinesDropped.bend as LeadingBlankLinesDropped
 import ./laws/LiveKeepsLastVersion.bend as LiveKeepsLastVersion
 import ./laws/LongParaLineIsNoRecord.bend as LongParaLineIsNoRecord
+import ./laws/LostNotesAreWrittenAgain.bend as LostNotesAreWrittenAgain
 import ./laws/MakeNeedsAParagraph.bend as MakeNeedsAParagraph
 import ./laws/MedianAndMax.bend as MedianAndMax
 import ./laws/MedianAndMaxOfTimes.bend as MedianAndMaxOfTimes
@@ -121,6 +122,7 @@ import ./laws/RankedReadNamesShard.bend as RankedReadNamesShard
 import ./laws/RequestAdmitsOnlyLabels.bend as RequestAdmitsOnlyLabels
 import ./laws/RunFilesHoldEverySource.bend as RunFilesHoldEverySource
 import ./laws/RunNoticeNamesShards.bend as RunNoticeNamesShards
+import ./laws/ReshardHoldsAnIdOnce.bend as ReshardHoldsAnIdOnce
 import ./laws/ResolveCountsUnknownLabels.bend as ResolveCountsUnknownLabels
 import ./laws/ResolveKeepsNamedParagraphs.bend as ResolveKeepsNamedParagraphs
 import ./laws/SchemaAdmitsShardLabels.bend as SchemaAdmitsShardLabels
@@ -139,6 +141,7 @@ import ./laws/ShardSourcesSorted.bend as ShardSourcesSorted
 import ./laws/ShardsGiveBackRecords.bend as ShardsGiveBackRecords
 import ./laws/ShowFindsAnyId.bend as ShowFindsAnyId
 import ./laws/ShowFindsRecordAndParagraphs.bend as ShowFindsRecordAndParagraphs
+import ./laws/ShowFindsWhatASourceHolds.bend as ShowFindsWhatASourceHolds
 import ./laws/ShowReadsOneSource.bend as ShowReadsOneSource
 import ./laws/ShowReadsRunFiles.bend as ShowReadsRunFiles
 import ./laws/ShowRunsCommandOutput.bend as ShowRunsCommandOutput

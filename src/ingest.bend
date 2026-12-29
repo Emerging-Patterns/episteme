@@ -30,7 +30,10 @@
 # (`Store.held`, or as the run has them: `Records.source` reads them to
 # compare its input with, and holds the lock since) and puts
 # `Live.repack(cap, shards, ys)` in their place with `Store.swap_shards`, which
-# writes those that changed; either way with `covered` the batch. Then it writes
+# writes those that changed; either way with `covered` the batch. A sync from
+# the first batch on knows what it has packed (`Seen.parts`) and packs `s` again
+# too when a record of `ys` was there without being removed (`Seen.redo`,
+# laws/ReshardHoldsAnIdOnce.bend). Then it writes
 # the mark, the batch's number, last, before it reads the next, and after
 # the last removes `repack/<chars>/`. Extending a
 # tail batch by batch gives the shards one extension of all of them gives
@@ -66,9 +69,9 @@
 # --reshard`) removes `shards/<chars>/covered.json`, then `shards/<chars>/`
 # and `repack/<chars>/`, for the configured size, and `ids/noted`, and syncs
 # from batch 0, so a reshard stopped half way leaves no mark and packs again
-# from batch 1; other sizes are left alone.
-# It answers how many shards it wrote, counting the `.json` files of the
-# source directories without reading them.
+# from batch 1; other sizes are left alone. It mends shards that hold an id
+# twice. It answers how many shards it wrote, counting the `.json` files of
+# the source directories without reading them.
 #
 # A source's shards are then the pack of its current records, a changed
 # record where its earlier version was
@@ -109,6 +112,7 @@ import ./shard.bend as S
 import ./packed.bend as K
 import ./store.bend as St
 import ./live.bend as L
+import ./seen.bend as Sn
 
 # report one record when it does not fit
 def Ingest.skip(fits: Bool, rec: R.Record) -> IO(Unit):
@@ -275,11 +279,12 @@ def Ingest.put.if(
 
 # src's shards caught up from its tail: packing goes on with its records
 # of the batches above the last its tail covers, or starts again from
-# shard 1 when one of them is a removal
+# shard 1 when one of them is a removal, or was packed before (Seen.redo)
 def Ingest.source.at(
   found: St.Tail,
   set: K.Held,
   had: Maybe<&2, Had>,
+  seen: Maybe<&2, Sn.Seen>,
   +cap: U32,
   +src: String,
   +bs: List<&2, Split>
@@ -287,7 +292,7 @@ def Ingest.source.at(
   match found:
     case St.Tail{tail, +covered}:
       +recs = Ingest.mine(bs, covered, src)
-      Ingest.put.if(L.Live.marked(recs), had, recs, tail, set, cap, src, Ingest.upto(bs, src, covered))
+      Ingest.put.if(Sn.Seen.redo(seen, src, recs), had, recs, tail, set, cap, src, Ingest.upto(bs, src, covered))
 
 # the set of the shards a source has, its sizes file mended when an ingest
 # was cut short before it wrote that; the empty one when it has no shards
@@ -301,7 +306,13 @@ def Ingest.set(got: Maybe<&2, St.Tail>, +cap: U32, +src: String) -> IO(K.Held):
         St.Store.mend(dir, t)
 
 # each source of srcs caught up with the split batches bs
-def Ingest.sources(srcs: List<&2, String>, +had: Maybe<&2, Had>, +cap: U32, +bs: List<&2, Split>) -> IO(Unit):
+def Ingest.sources(
+  srcs: List<&2, String>,
+  +had: Maybe<&2, Had>,
+  +seen: Maybe<&2, Sn.Seen>,
+  +cap: U32,
+  +bs: List<&2, Split>
+) -> IO(Unit):
   match srcs:
     case Nil{}:
       IO.pure(Unit, Unit{})
@@ -309,26 +320,44 @@ def Ingest.sources(srcs: List<&2, String>, +had: Maybe<&2, Had>, +cap: U32, +bs:
       do IO<Unit>:
         +got : Maybe<&2, St.Tail> <- St.Store.tail(cap, src)
         set : K.Held <- Ingest.set(got, cap, src)
-        Ingest.source.at(Ingest.start(got), set, had, cap, src, bs)
-        Ingest.sources(rest, had, cap, bs)
+        Ingest.source.at(Ingest.start(got), set, had, seen, cap, src, bs)
+        Ingest.sources(rest, had, seen, cap, bs)
 
 # pack the batches bs, the log's batches above the mark, the last of them
 # top: each batch is split by source in one pass, and every source with a
 # record in them is caught up from its own tail,
 # whose covered becomes the last batch holding one of its records, then
 # the mark moves to top, written last
-def Ingest.pack(had: Maybe<&2, Had>, +cap: U32, bs: List<&2, St.Numbered>, +top: U32) -> IO(Unit):
-  +ss = Ingest.splits(bs)
+def Ingest.pack(
+  had: Maybe<&2, Had>,
+  seen: Maybe<&2, Sn.Seen>,
+  +cap: U32,
+  +ss: List<&2, Split>,
+  +top: U32
+) -> IO(Unit):
   do IO<Unit>:
-    Ingest.sources(Ingest.keys(ss, []), had, cap, ss)
+    Ingest.sources(Ingest.keys(ss, []), had, seen, cap, ss)
     St.Store.mark.put(cap, top)
+
+# the records of split batches seen too, when it is known which were
+def Ingest.seen(ss: List<&2, Split>, seen: Maybe<&2, Sn.Seen>) -> Maybe<&2, Sn.Seen>:
+  match ss:
+    case Nil{}:
+      seen
+    case Con{Split{_num, parts}, rest}:
+      Ingest.seen(rest, Sn.Seen.with(seen, parts))
+
+# nothing seen yet when packing begins with the log's first batch, else not
+# known
+def Ingest.unseen(mark: U32) -> Maybe<&2, Sn.Seen>:
+  Bool.pick(Maybe<&2, Sn.Seen>, U32.is_eq(mark, 0), Some{Sn.Seen.none()}, None{})
 
 # pack left log batches from the one numbered num on, one at a time, in log
 # order: each is read, packed and the mark moved to it before the next is
 # read, so one batch at a time is in memory, never the log; a record an
 # earlier version appended that Record.fits refuses now is reported and
 # passed over
-def Ingest.batches(left: Nat, +num: U32, +cap: U32) -> IO(Unit):
+def Ingest.batches(left: Nat, +num: U32, +cap: U32, +seen: Maybe<&2, Sn.Seen>) -> IO(Unit):
   match left:
     case 0n:
       IO.pure(Unit, Unit{})
@@ -338,8 +367,9 @@ def Ingest.batches(left: Nat, +num: U32, +cap: U32) -> IO(Unit):
         b : St.Batch <- St.Store.batch.file(path)
         +recs : List<&2, R.Record> = St.Store.batch.recs(b)
         Ingest.skipped(recs)
-        Ingest.pack(None{}, cap, [St.Numbered{num, R.Record.fitting(recs)}], num)
-        Ingest.batches(rest, U32.inc(num), cap)
+        +ss : List<&2, Split> = Ingest.splits([St.Numbered{num, R.Record.fitting(recs)}])
+        Ingest.pack(None{}, seen, cap, ss, num)
+        Ingest.batches(rest, U32.inc(num), cap, Ingest.seen(ss, seen))
 
 # the shards caught up with the left batches above the mark, when there are
 # any; what an ingest cut short left of a swap is done with then, and goes
@@ -349,7 +379,7 @@ def Ingest.sync.if(behind: Bool, +cap: U32, +mark: U32, +left: U32) -> IO(Unit):
       IO.pure(Unit, Unit{})
     case True{}:
       do IO<Unit>:
-        Ingest.batches(U32.to_nat(left), U32.inc(mark), cap)
+        Ingest.batches(U32.to_nat(left), U32.inc(mark), cap, Ingest.unseen(mark))
         swaps : String <- St.Store.path("repack/" ++ U32.show(cap))
         St.Store.remove(swaps)
         IO.print_err("episteme: packed log batches " ++ U32.show(U32.inc(mark))
@@ -392,7 +422,7 @@ def Ingest.write(
     case Con{_rec, _rest}:
       do IO<U32>:
         St.Store.append(num, conn, cursor, fresh)
-        Ingest.pack(had, cap, [St.Numbered{num, fresh}], num)
+        Ingest.pack(had, None{}, cap, Ingest.splits([St.Numbered{num, fresh}]), num)
         return U32.from_nat(List.length(&2, R.Record, fresh))
 
 # ingest a connector's records: the shards catch up with the log, then

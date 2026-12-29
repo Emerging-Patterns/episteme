@@ -1,6 +1,6 @@
 # `episteme show` finds a record in its source's shards alone and gives what
-# the whole log gives: the current record with the id, none when there is
-# none or it was removed.
+# the source's records in the log give: the current one with the id, none when
+# there is none or it was removed.
 #
 # An id `<source>@<key>` whose key holds no "@" names its source
 # (`Live.source`, `source_named`); the books, git and intent connectors
@@ -21,8 +21,9 @@
 # keeping its place in the shards changes nothing `show` prints. While the
 # shards miss the log's last batches, as while an ingest runs, `show` reads
 # those batches too, and what they say of the id is the last word on it
-# (`Live.latest`, `show_waiting`). Every other id is looked up where an ingest
-# noted its lines (laws/ShowFindsAnyId.bend).
+# (`Live.latest`, `show_waiting`). Every other id, and one its source does not
+# hold, is looked up where an ingest noted its lines
+# (laws/ShowFindsAnyId.bend, laws/ShowFindsWhatASourceHolds.bend).
 # also rests on: laws/LiveKeepsLastVersion.bend,
 # laws/ChangedRecordKeepsItsPlace.bend and laws/ShardsGiveBackRecords.bend
 import Base

@@ -50,7 +50,7 @@ Each thing is said once. A line `## <source>` names the source of the excerpts u
 
 - **Cite every claim** as `<record id>#<n>`. Make no claim the excerpts do not hold.
 - **Later excerpts are the current state.** When two disagree, the later one is what holds now; say what changed.
-- `episteme show <record id>` prints the whole record, `episteme show <record id>#<n>` one paragraph. A record whose body is a pointer (`file:<path>:<line>` or `git:<repo>@<hash>`) is shown with the file line or git patch it points at.
+- `episteme show <record id>` prints the whole record, `episteme show <record id>#<n>` one paragraph (or the record whose id is all of that, when there is one). A record whose body is a pointer (`file:<path>:<line>` or `git:<repo>@<hash>`) is shown with the file line or git patch it points at.
 
 ## Failures
 
