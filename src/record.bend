@@ -230,16 +230,49 @@ def Record.filled(str: String) -> Bool:
     case SCon{_head, _tail}:
       True{}
 
+# the octets of a code point in UTF-8
+def Record.wide(+code: U32) -> Nat:
+  Bool.pick(Nat, U32.is_lt(code, 128), 1n,
+    Bool.pick(Nat, U32.is_lt(code, 2048), 2n,
+      Bool.pick(Nat, U32.is_lt(code, 65536), 3n, 4n)))
+
+# the octets a code point of a source has in its directory's name, where %
+# / and . are escaped with three (Shard.dir)
+def Record.dir.ch(+code: U32) -> Nat:
+  Bool.pick(Nat, Bool.or(U32.is_eq(code, 37), Bool.or(U32.is_eq(code, 47), U32.is_eq(code, 46))),
+    3n, Record.wide(code))
+
+# the octets of a source's directory name
+def Record.dir.octets(src: String) -> Nat:
+  match src:
+    case SNil{}:
+      0n
+    case SCon{chr, rest}:
+      Nat.add(Record.dir.ch(Char.to_u32(chr)), Record.dir.octets(rest))
+
+# True when no code point of a text is NUL
+def Record.no_nul(str: String) -> Bool:
+  match str:
+    case SNil{}:
+      True{}
+    case SCon{chr, rest}:
+      Bool.and(U32.is_ne(Char.to_u32(chr), 0), Record.no_nul(rest))
+
+# True when a source can have a directory: its name is at most 255 octets,
+# as long as file systems take, and none is NUL
+def Record.placed(+src: String) -> Bool:
+  Bool.and(Record.no_nul(src), Nat.is_le(Record.dir.octets(src), 255n))
+
 # True when ingest may append a record: its id, ts and source are not
-# empty, as Record.of_line asks, and its header line is at most
-# Para.max() code points, as shard sizes assume
+# empty, as Record.of_line asks, its header line is at most Para.max() code
+# points, as shard sizes assume, and its source can have a directory
 def Record.fits(+rec: Record) -> Bool:
   match rec:
-    case Record{id, ts, source, _author, _thread, _parent, _paras, _ptr}:
+    case Record{id, ts, +source, _author, _thread, _parent, _paras, _ptr}:
       Bool.and(Record.filled(id), Bool.and(Record.filled(ts),
         Bool.and(Record.filled(source),
-          Nat.is_le(String.length(Record.header(rec)),
-            U32.to_nat(P.Para.max())))))
+          Bool.and(Nat.is_le(String.length(Record.header(rec)), U32.to_nat(P.Para.max())),
+            Record.placed(source)))))
 
 # rec ahead of rest when keep
 def Record.fitting.put(keep: Bool, rec: Record, rest: List<&2, Record>) -> List<&2, Record>:
