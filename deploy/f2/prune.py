@@ -25,9 +25,10 @@ its shard's prefill and nothing else.
 
 Run with another model directory, book or store than the reader's (F2_MODEL,
 F2_BOOK, EPISTEME_HOME), every state would have a stranger's name. So when
-fewer than half of the store's shards have a state under the names worked
-out here, nothing is removed and it says so; --force removes anyway, for
-the store whose book was just fitted again.
+more than half of the files would go, nothing is removed and it says so;
+--force removes anyway, for the store whose book was just fitted again.
+Shards without a state don't count: a reader that is off most of the time
+has not read what was added meanwhile.
 
 env: EPISTEME_HOME, F2_MODEL, F2_BOOK, F2_TAIL, F2_STATES, F2_WORDNULLS, as the reader's
 (a word null made under other tail weights is a stranger's, as one made under another book).
@@ -82,9 +83,10 @@ def main(args):
     total = sum(b for _, b, _ in files)
     print("%d shards in the store, %d with a state; %d files, %.1f GB, %d of no state's name"
           % (len(keys), stated, len(files), total / 1e9, other), flush=True)
-    if keys and stated * 2 < len(keys) and not force and not dry:
-        print("nothing removed: fewer than half of the store's shards have a state under these names "
-              "(F2_MODEL %s, F2_BOOK %s, book %s); --force removes anyway" % (names.DIR, names.BOOK_PATH, names.BOOK_ID))
+    if len(gone) * 2 > len(files) and not force and not dry:
+        print("nothing removed: %d of the %d files are no shard's under these names "
+              "(F2_MODEL %s, F2_BOOK %s, book %s); --force removes anyway"
+              % (len(gone), len(files), names.DIR, names.BOOK_PATH, names.BOOK_ID))
         return 1
     if not dry:
         for p, _ in gone:
