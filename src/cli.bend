@@ -184,6 +184,17 @@ def Cli.cut.last(+str: String, +sep: Char) -> Maybe<&2, Cut>:
 def Cli.want(+arg: String) -> Want:
   Cli.want.cut(Cli.cut.last(arg, '#'), arg)
 
+# a wanted record, or the refusal when its id is "": no record has that id
+# (laws/ShowWantsIdAndParagraph.bend), and every shard would be read for it
+def Cli.named(wt: Want) -> Result<&2, &2, String, Want>:
+  match wt:
+    case Want{id, num}:
+      match id:
+        case SNil{}:
+          Fail{"show needs an id"}
+        case SCon{chr, rest}:
+          Done{Want{SCon{chr, rest}, num}}
+
 # True when the text starts with "."
 def Cli.dot(str: String) -> Bool:
   match str:

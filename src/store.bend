@@ -90,7 +90,8 @@
 # Why it is trusted: It is IO sequencing over ezsys's `file.read`, `file.save`,
 # `file.write` and `dir.list` and Base's `Process.run` (`mkdir -p`, `rm -rf`, `mv -T`),
 # which no law reaches; ezsys's own gate trusts the same effects (on its
-# src/sys.bend).
+# src/sys.bend). An input that may be a pipe is read with Base's
+# `File.read_bytes`, its pieces decoded by laws/InputBytesDecodeAsOneText.bend.
 # `tests/smoke.sh` runs it end to end.
 import Base
 import ./record.bend as R
@@ -98,6 +99,7 @@ import ./shard.bend as S
 import ./para.bend as P
 import ./filter.bend as F
 import ./packed.bend as K
+import ./utf8.bend as U
 import ezsys@0.4.0.0/main.bend as Sys
 import ezjson@1.5.0.0/main.bend as Json
 import ezjson@1.5.0.0/src/value.bend as Value
@@ -612,6 +614,71 @@ def Store.peek(path: String) -> IO(String):
 def Store.read(+path: String) -> IO(String):
   do IO<String>:
     res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
+    Store.text(res, path)
+
+# the pieces an input may come in: 64 GB of 64 KiB each
+def Store.input.fuel() -> Nat:
+  1048576n
+
+# one piece: the next is read when it holds bytes, else the text is whole
+def Store.input.piece(
+  bytes: List<&2, U32>,
+  file: File,
+  st: U.Utf8,
+  next: File -> U.Utf8 -> IO(Result<&1, &1, U32 & String, String>)
+) -> IO(Result<&1, &1, U32 & String, String>):
+  match bytes:
+    case Nil{}:
+      do IO<Result<&1, &1, U32 & String, String>>:
+        File.close(file)
+        return Done{U.Utf8.text(st)}
+    case Con{byte, rest}:
+      next(file)(U.Utf8.feed(byte <> rest, st))
+
+# one read of the input: its piece, or the failure and the input closed
+def Store.input.got(
+  pair: File & Result<&1, &1, U32 & String, List<&2, U32>>,
+  st: U.Utf8,
+  next: File -> U.Utf8 -> IO(Result<&1, &1, U32 & String, String>)
+) -> IO(Result<&1, &1, U32 & String, String>):
+  match pair:
+    case (file, res):
+      match res:
+        case Fail{err}:
+          do IO<Result<&1, &1, U32 & String, String>>:
+            File.close(file)
+            return Fail{err}
+        case Done{bytes}:
+          Store.input.piece(bytes, file, st, next)
+
+# the input's pieces one after another until an empty one, and their text
+# (laws/InputBytesDecodeAsOneText.bend)
+def Store.input.go(fuel: Nat, file: File, st: U.Utf8) -> IO(Result<&1, &1, U32 & String, String>):
+  match fuel:
+    case 0n:
+      do IO<Result<&1, &1, U32 & String, String>>:
+        File.close(file)
+        return Fail{(27, "the input did not end")}
+    case 1n+rest:
+      do IO<Result<&1, &1, U32 & String, String>>:
+        pair : File & Result<&1, &1, U32 & String, List<&2, U32>> <- File.read_bytes(file, 65536)
+        Store.input.got(pair, st, open => now => Store.input.go(rest, open, now))
+
+# the text of an opened input, or the failed open
+def Store.input.open(res: Result<&1, &1, U32 & String, File>) -> IO(Result<&1, &1, U32 & String, String>):
+  match res:
+    case Fail{err}:
+      IO.pure(Result<&1, &1, U32 & String, String>, Fail{err})
+    case Done{file}:
+      Store.input.go(Store.input.fuel(), file, U.Utf8.none())
+
+# the text of a file or pipe, or stop. Not by `file.read`, which takes a pipe
+# in pieces too and decodes each by itself: a character that lay across two
+# was two or more U+FFFD
+def Store.input(+path: String) -> IO(String):
+  do IO<String>:
+    file : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    res : Result<&1, &1, U32 & String, String> <- Store.input.open(file)
     Store.text(res, path)
 
 # a record ahead of more, or None when either is missing

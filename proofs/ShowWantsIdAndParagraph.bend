@@ -22,5 +22,11 @@ def Laws.want_uncut(arg, cut):
     : {Cl.Cli.want.cut(_, arg) == Cl.Want{arg, None{}} : Cl.Want}
   {==}
 
+def Laws.unnamed_refused(_num):
+  {==}
+
+def Laws.named_kept(_chr, _rest, _num):
+  {==}
+
 def Laws.want_example(_u):
   {==}

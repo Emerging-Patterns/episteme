@@ -225,10 +225,12 @@ def show.lookup(src: Maybe<&2, String>, +cap: U32, +id: String) -> IO(Maybe<&2, 
         ss : List<&2, S.Shard> <- St.Store.held(dir)
         show.held(ss, waiting, id)
 
-# the record or paragraph a Want names
-def show.want(wt: Cl.Want, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
-  match wt:
-    case Cl.Want{+id, num}:
+# the record or paragraph a Want names, or the refusal of one that names none
+def show.want(got: Result<&2, &2, String, Cl.Want>, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
+  match got:
+    case Fail{why}:
+      IO.pure(Result<&2, &2, String, Cl.Shown>, Fail{why})
+    case Done{Cl.Want{+id, num}}:
       do IO<Result<&2, &2, String, Cl.Shown>>:
         cfg : St.Config <- St.Store.config()
         cap : U32 <- St.Store.cap(cfg)
@@ -238,7 +240,7 @@ def show.want(wt: Cl.Want, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>)
 # a record, or one paragraph of it, and what its pointer points at; or the
 # refusal when there is none
 def show.record(+arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
-  show.want(Cl.Cli.want(arg), arg)
+  show.want(Cl.Cli.named(Cl.Cli.want(arg)), arg)
 
 # a run file's text, or the refusal when it was not read
 def show.ran(res: Result<&1, &1, U32 & String, String>, arg: String) -> Result<&2, &2, String, Cl.Shown>:

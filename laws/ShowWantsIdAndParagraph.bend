@@ -4,7 +4,9 @@
 # the text before it and the paragraph is `n`; when it does not read, or
 # `arg` has no `#`, the id is the whole argument and every paragraph is
 # wanted. So an id that itself holds a `#` is still shown whole, and only the
-# last `#` can name a paragraph.
+# last `#` can name a paragraph. An argument that names no id, `""` or `#3`,
+# is refused before the store is read, `Cli.named`: every record has one
+# (laws/EmptyIdLineIsNoRecord.bend).
 import Base
 import ../src/cli.bend as Cl
 
@@ -32,6 +34,18 @@ law want_uncut:
   for +arg: String
   for cut: {Cl.Cli.cut.last(arg, '#') == None{} : Maybe<&2, Cl.Cut>}
   {Cl.Cli.want(arg) == Cl.Want{arg, None{}} : Cl.Want}
+
+# LAW: a want with no id is refused
+law unnamed_refused:
+  for num: Maybe<&2, U32>
+  {Cl.Cli.named(Cl.Want{"", num}) == Fail{"show needs an id"} : Result<&2, &2, String, Cl.Want>}
+
+# LAW: and any other is shown as it is
+law named_kept:
+  for chr: Char
+  for rest: String
+  for num: Maybe<&2, U32>
+  {Cl.Cli.named(Cl.Want{SCon{chr, rest}, num}) == Done{Cl.Want{SCon{chr, rest}, num}} : Result<&2, &2, String, Cl.Want>}
 
 # LAW: an example: only the last `#` names a paragraph
 law want_example:

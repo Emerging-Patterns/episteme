@@ -5,7 +5,8 @@
 #
 # Trusted, not proved: `episteme ingest records <file> [--complete]` reads
 # the whole file (`-` is standard input, read as /dev/stdin; a file it cannot
-# read stops the run with exit 1) and reads each non-empty line with
+# read stops the run with exit 1; the text is its bytes',
+# laws/InputBytesDecodeAsOneText.bend) and reads each non-empty line with
 # `Intake.lines`; when a line is no record it stops with exit 1 naming the
 # line's number, before it appends anything. Then, for each source the
 # records name, in the order they first come (`Intake.sources`), it takes
@@ -69,7 +70,7 @@ def Records.sources(srcs: List<&2, String>, +cap: U32, +complete: Bool, +recs: L
 def Records.run(+arg: String, complete: Bool) -> IO(Unit):
   do IO<Unit>:
     +path : String = Records.path(arg)
-    text : String <- St.Store.read(path)
+    text : String <- St.Store.input(path)
     +recs : List<&2, R.Record> <- Records.parsed(I.Intake.lines(String.lines(text), 1), path)
     cfg : St.Config <- St.Store.config()
     +cap : U32 <- St.Store.cap(cfg)

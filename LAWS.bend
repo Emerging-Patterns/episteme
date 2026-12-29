@@ -77,6 +77,7 @@ import ./laws/FrozenShardsFitCap.bend as FrozenShardsFitCap
 import ./laws/FullTailStaysOpen.bend as FullTailStaysOpen
 import ./laws/HitsCountRecalled.bend as HitsCountRecalled
 import ./laws/IngestKeepsRecordsThatFit.bend as IngestKeepsRecordsThatFit
+import ./laws/InputBytesDecodeAsOneText.bend as InputBytesDecodeAsOneText
 import ./laws/LeadingBlankLinesDropped.bend as LeadingBlankLinesDropped
 import ./laws/LiveKeepsLastVersion.bend as LiveKeepsLastVersion
 import ./laws/LongParaLineIsNoRecord.bend as LongParaLineIsNoRecord

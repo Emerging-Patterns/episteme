@@ -32,6 +32,7 @@ import ./proofs/FrozenShardsFitCap.bend as PFrozenShardsFitCap
 import ./proofs/FullTailStaysOpen.bend as PFullTailStaysOpen
 import ./proofs/HitsCountRecalled.bend as PHitsCountRecalled
 import ./proofs/IngestKeepsRecordsThatFit.bend as PIngestKeepsRecordsThatFit
+import ./proofs/InputBytesDecodeAsOneText.bend as PInputBytesDecodeAsOneText
 import ./proofs/LeadingBlankLinesDropped.bend as PLeadingBlankLinesDropped
 import ./proofs/LiveKeepsLastVersion.bend as PLiveKeepsLastVersion
 import ./proofs/LongParaLineIsNoRecord.bend as PLongParaLineIsNoRecord

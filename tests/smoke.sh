@@ -10,7 +10,8 @@
 # stale shard size, a crash in the middle of a run, the ingest lock (a
 # second ingest refused, the lock removed after a failed one), ask (with
 # and without --since), its telemetry line and eval without readers, and
-# changes and removals (a changed record keeps its place). Each ingest case ends with no id twice in the log,
+# changes and removals (a changed record keeps its place), an id that is
+# none, and records on a pipe. Each ingest case ends with no id twice in the log,
 # but the records', whose changes reuse ids, and
 # shards byte for byte as a reshard writes them. EPISTEME
 # names the binary (default bin/episteme, built with
@@ -438,9 +439,40 @@ grep -q '^#1: The lamp is dim and low.$' "$work/out.txt" || fail "show from the 
 rc=0; "$bin" show 'note:x@two' > /dev/null 2>&1 || rc=$?
 [ "$rc" = 1 ] || fail "show from the shards of a removed record exited $rc, not 1"
 chmod 644 "$log/00000001.jsonl"
+
+# an id that is none is refused, and no shard is read for it
+for id in '' '#3'; do
+  rc=0; "$bin" show "$id" > "$work/out.txt" 2>&1 || rc=$?
+  [ "$rc" = 1 ] && [ "$(cat "$work/out.txt")" = "episteme: show needs an id" ] || fail "show '$id': exit $rc, $(cat "$work/out.txt")"
+done
+
 mkdir "$EPISTEME_HOME/lock"
 rc=0; "$bin" ingest records "$work/in2.jsonl" > /dev/null 2>&1 || rc=$?
 [ "$rc" = 75 ] || fail "a records ingest while the lock exists exited $rc, not 75"
 rmdir "$EPISTEME_HOME/lock"
+
+# records on a pipe are the text their bytes spell, wherever it is cut: the
+# input is read 65,536 bytes at a time, and each character of two, three and
+# four bytes lies across such a cut in every way it can
+n=0
+: > "$work/cuts.jsonl"
+: > "$work/want.txt"
+for char in '\xc3\xa9' '\xe2\x82\xac' '\xf0\x9f\x98\x80'; do
+  for before in $(seq $((${#char} / 4 - 1))); do
+    n=$((n + 1))
+    head='{"id":"cut:x@'$n'","ts":"2026-01-01T00:00:00.000Z","source":"cut:x","ptr":"'
+    mid='","text":"It says '
+    at=$(($(wc -c < "$work/cuts.jsonl") + ${#head} + ${#mid} + before))  # where the cut would be with no padding
+    { printf '%s' "$head"; head -c $(((65536 - at % 65536) % 65536)) /dev/zero | tr '\0' p; printf '%s' "$mid"
+      printf "$char"; printf ' here."}\n'; } >> "$work/cuts.jsonl"
+    { printf '#1: It says '; printf "$char"; printf ' here.\n'; } >> "$work/want.txt"
+  done
+done
+cat "$work/cuts.jsonl" | "$bin" ingest records - > "$work/recs.txt" || fail "ingest of a pipe"
+[ "$(cat "$work/recs.txt")" = "cut:x: 6 records" ] || fail "ingest of a pipe with a character at each cut: $(cat "$work/recs.txt")"
+for n in 1 2 3 4 5 6; do "$bin" show "cut:x@$n"; done | grep -a '^#1: ' > "$work/out.txt"
+cmp -s "$work/out.txt" "$work/want.txt" || fail "a character lying across two reads: $(cat "$work/out.txt")"
+"$bin" ingest records --complete "$work/cuts.jsonl" > "$work/recs.txt"
+[ "$(cat "$work/recs.txt")" = "cut:x: 0 records" ] || fail "a pipe's records are not the file's: $(cat "$work/recs.txt")"
 
 echo "smoke: ok"
