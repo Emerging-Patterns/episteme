@@ -237,7 +237,7 @@ def Ask.deep(cfg: St.Config, flag: Maybe<&2, U32>) -> St.Config:
 # what a run's notices said: the instances its shards are read with when no
 # reads were told (all but those that could not rank the run), the urls of
 # those that ranked it, the ones that could not and why, the reads each told,
-# and what the first that told them said beside them
+# and what was said beside them (Read.aside.first)
 type Said is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
   Said{pool: List<&2, St.Slot>, ranked: List<&2, String>, broke: List<&2, Rd.Unread>,
     told: List<&2, Maybe<&2, List<&2, Rd.Read>>>, aside: Rd.Aside}
@@ -245,8 +245,8 @@ type Said is Data:  # noqa: L001 IO shell type: no law can import this module (f
 # one instance's answer ahead of the others' (laws/UnrankedRunIsSaid.bend)
 def Ask.said(heard: Rd.Heard, inst: St.Slot, +url: String, more: Said) -> Said:
   match heard more:
-    case Rd.Ranked{+told, aside} Said{pool, urls, broke, tolds, later}:
-      Said{inst <> pool, url <> urls, broke, told <> tolds, Rd.Read.aside.first(told, aside, later)}
+    case Rd.Ranked{+told, aside} Said{pool, urls, broke, +tolds, later}:
+      Said{inst <> pool, url <> urls, broke, told <> tolds, Rd.Read.aside.first(told, tolds, aside, later)}
     case Rd.Alone{} Said{pool, urls, broke, tolds, later}:
       Said{inst <> pool, urls, broke, tolds, later}
     case Rd.Broke{why} Said{pool, urls, broke, tolds, later}:

@@ -6,7 +6,8 @@ notice names, and answers a read with 500; a notice that says a depth is
 told only the labels ranked within it (the fixture counts a depth in
 paragraphs). With "break" it answers every notice with 500, with "once" the
 first one, and from then on tells the reads, with a note; both say how many
-shards they had in memory and read anew, as `states`; with "alone" it
+shards they had in memory and read anew, as `states`; with "say" it says
+that and the note too, and tells no reads; with "alone" it
 knows of no notice (404) and names p1 and p2 of a shard it is sent, without
 ranks. With "days" it ranks the one shard of the DAYS records of
 tests/serve.sh, one paragraph each, record i of the i-th of January 2026 and
@@ -14,7 +15,7 @@ by a when i is odd, else by b: the oldest first, of those by the notice's
 authors and at or after its since, within its depth; with "undated" it does
 so and does not know the since. GET /asked says how many reads it was asked
 for, how many notices it had and the depth and the since the last one said.
-usage: ranker.py <port> [tell | break | once | alone | days | undated]"""
+usage: ranker.py <port> [tell | break | once | say | alone | days | undated]"""
 import json, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -67,11 +68,14 @@ class Handler(BaseHTTPRequestHandler):
             if HOW in ("days", "undated"):
                 got = days(DEPTH[0], SINCE[0] if HOW == "days" else None, req.get("authors"))
                 return self.send(200, {"ranked": True, "reads": [json.dumps(got)]})
+            said = {}
+            if TELL or HOW == "say":
+                said["states"] = {"ram": len(req["shards"]), "read anew": 0}
+            if HOW in ("once", "say"):
+                said["note"] = "one shard by its words"
             if TELL:
-                note = {"note": "one shard by its words"} if HOW == "once" else {}
-                return self.send(200, {"ranked": True, "reads": [json.dumps(answer(int(sh["n"]), DEPTH[0])) for sh in req["shards"]],
-                                       "states": {"ram": len(req["shards"]), "read anew": 0}, **note})
-            return self.send(200, {"ranked": True})
+                said["reads"] = [json.dumps(answer(int(sh["n"]), DEPTH[0])) for sh in req["shards"]]
+            return self.send(200, {"ranked": True, **said})
         if self.path == "/v1/chat/completions" and HOW == "alone":
             ASKED[0] += 1
             return self.send(200, {"choices": [{"message": {"role": "assistant", "content": json.dumps({"ids": ["p1", "p2"]})}}]})

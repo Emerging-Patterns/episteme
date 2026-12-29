@@ -36,7 +36,9 @@
 # `Read.unprinted`, which `--json` writes to stderr. The reader's note is a
 # line of the footer too. Of several readers, what is taken is what the one
 # said whose reads the run takes, `Read.first`, for what another had no room
-# for is not missing in them (`Read.aside.first`).
+# for is not missing in them; and when none told its reads, what the first
+# said that ranked the run (`Read.aside.first`). So what a lone reader says
+# is taken whether it tells its reads or not.
 #
 # Not proved here: that `ask` leaves a broken instance out, asks once more,
 # and prints these lines is src/ask.bend's sequencing (trusted there);
@@ -163,19 +165,37 @@ law refusal_names_reader:
 # reads, which are the reads the run takes
 law aside_of_the_reads_taken:
   for +rs: List<&2, Rd.Read>
-  for rest: List<&2, Maybe<&2, List<&2, Rd.Read>>>
+  for +rest: List<&2, Maybe<&2, List<&2, Rd.Read>>>
   for aside: Rd.Aside
   for later: Rd.Aside
   Pair({Rd.Read.first(Some{rs} <> rest) == Some{rs} : Maybe<&2, List<&2, Rd.Read>>},
-    {Rd.Read.aside.first(Some{rs}, aside, later) == aside : Rd.Aside})
+    {Rd.Read.aside.first(Some{rs}, rest, aside, later) == aside : Rd.Aside})
 
-# LAW: and one that told none leaves both to those after it
+# what is said when a reader told no reads, by whether one after it did:
+# what those after it said, else what it said itself
+def unless_told(after: Maybe<&2, List<&2, Rd.Read>>, aside: Rd.Aside, later: Rd.Aside) -> Rd.Aside:
+  match after:
+    case Some{_rs}:
+      later
+    case None{}:
+      aside
+
+# LAW: one that told none leaves both to those after it when one of them
+# told its reads, and speaks for the run when none did
 law aside_of_none_told:
   for +rest: List<&2, Maybe<&2, List<&2, Rd.Read>>>
   for aside: Rd.Aside
   for later: Rd.Aside
   Pair({Rd.Read.first(None{} <> rest) == Rd.Read.first(rest) : Maybe<&2, List<&2, Rd.Read>>},
-    {Rd.Read.aside.first(None{}, aside, later) == later : Rd.Aside})
+    {Rd.Read.aside.first(None{}, rest, aside, later) == unless_told(Rd.Read.first(rest), aside, later) : Rd.Aside})
+
+# LAW: so what the only reader that ranked a run says is taken, whether it
+# told its reads or not
+law aside_of_a_lone_reader:
+  for told: Maybe<&2, List<&2, Rd.Read>>
+  for aside: Rd.Aside
+  for later: Rd.Aside
+  {Rd.Read.aside.first(told, [], aside, later) == aside : Rd.Aside}
 
 # LAW: the footer says that nothing is printed exactly when nothing is and
 # the readers named something

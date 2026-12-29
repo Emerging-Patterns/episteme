@@ -113,8 +113,29 @@ def Laws.refusal_names_reader(up):
 def Laws.aside_of_the_reads_taken(_rs, _rest, _aside, _later):
   ({==}, {==})
 
-def Laws.aside_of_none_told(_rest, _aside, _later):
-  ({==}, {==})
+# whose word is taken when a reader told no reads, by what those after told
+law unless_told_eq:
+  for after: Maybe<&2, List<&2, Rd.Read>>
+  for aside: Rd.Aside
+  for later: Rd.Aside
+  {Rd.Read.aside.unless(after, aside, later) == Laws.unless_told(after, aside, later) : Rd.Aside}
+
+def unless_told_eq(after, _aside, _later):
+  match after:
+    case Some{_rs}:
+      {==}
+    case None{}:
+      {==}
+
+def Laws.aside_of_none_told(rest, aside, later):
+  ({==}, unless_told_eq(Rd.Read.first(rest), aside, later))
+
+def Laws.aside_of_a_lone_reader(told, _aside, _later):
+  match told:
+    case Some{_rs}:
+      {==}
+    case None{}:
+      {==}
 
 def Laws.unprinted_said(_x, _rest):
   {==}

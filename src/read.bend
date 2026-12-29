@@ -797,14 +797,29 @@ def Read.aside.of(got: Maybe<&2, Value.Json>) -> Aside:
     case Some{+js}:
       Aside{Read.note.cut(Json.as_str(Json.get(js, "note"))), Read.held(js, "states")}
 
-# what is said beside a run's reads, aside by one instance and later by
-# those after it: by the one whose reads the run takes (`Read.first`)
-def Read.aside.first(told: Maybe<&2, List<&2, Read>>, aside: Aside, later: Aside) -> Aside:
+# what is said when an instance told no reads, aside by it and later by those
+# after it: by these when one of them told its reads (after), else by itself
+def Read.aside.unless(after: Maybe<&2, List<&2, Read>>, aside: Aside, later: Aside) -> Aside:
+  match after:
+    case Some{_rs}:
+      later
+    case None{}:
+      aside
+
+# what is said beside a run's reads, aside by one instance that ranked it,
+# later by those after it, which told tolds: by the one whose reads the run
+# takes (`Read.first`), or by the first that ranked it when none told them
+def Read.aside.first(
+  told: Maybe<&2, List<&2, Read>>,
+  tolds: List<&2, Maybe<&2, List<&2, Read>>>,
+  aside: Aside,
+  later: Aside
+) -> Aside:
   match told:
     case Some{_rs}:
       aside
     case None{}:
-      later
+      Read.aside.unless(Read.first(tolds), aside, later)
 
 # what a notice answer that did not rank the run says, broke whether its
 # status is 500 or more
