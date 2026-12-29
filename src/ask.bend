@@ -104,7 +104,7 @@
 # paragraphs it had when the question found it, under the same labels, and the
 # labels of any after those, of a later batch, are dropped (`Read.seen`); one
 # of a source it packed again
-# from shard 1 does not, and `Store.lit` answers None for it. Then the whole
+# from shard 1 does not, and `Store.lits` answers None for it. Then the whole
 # question is asked again, of the new shards, four times at most, and after that
 # the read of such a shard is a failed one (`Read.gone`), named in the
 # footer (laws/QuestionsRunWhileIngestWrites.bend); so is that of a shard
@@ -291,32 +291,51 @@ def Ask.load.got(got: Maybe<&2, S.Shard>, +sh: S.Shard, more: Loaded) -> Loaded:
     case None{} Loaded{hits, gone}:
       Loaded{sh <> hits, Rd.Read.n(sh) <> gone}
 
-# the light's shard, the run's sh, read from its file when need, ahead of
-# the loaded ones
-def Ask.load.if(need: Bool, +sh: S.Shard, light: St.Light, more: Loaded) -> IO(Loaded):
-  match need:
-    case False{}:
-      IO.pure(Loaded, Ask.load.put(sh, more))
-    case True{}:
-      do IO<Loaded>:
-        got : Maybe<&2, S.Shard> <- St.Store.lit(light)
-        return Ask.load.got(got, sh, more)
+# whether each shard of the run is read: every one, or those whose read in
+# rs named labels
+def Ask.load.wants(ss: List<&2, S.Shard>, +every: Bool, +rs: List<&2, Rd.Read>) -> List<&2, Bool>:
+  match ss:
+    case Nil{}:
+      []
+    case Con{sh, rest}:
+      Ask.wanted(every, Rd.Read.labels(Rd.Read.find(Rd.Read.n(sh), rs))) <> Ask.load.wants(rest, every, rs)
 
-# the run's shards beside their lights, each read from its file now when
-# every, else when its read in rs named labels
-def Ask.load(
-  ss: List<&2, S.Shard>,
-  ls: List<&2, St.Light>,
-  +every: Bool,
-  +rs: List<&2, Rd.Read>
-) -> IO(Loaded):
-  match ss ls:
-    case Con{+sh, rest} Con{light, more}:
-      do IO<Loaded>:
-        others : Loaded <- Ask.load(rest, more, every, rs)
-        Ask.load.if(Ask.wanted(every, Rd.Read.labels(Rd.Read.find(Rd.Read.n(sh), rs))), sh, light, others)
+# the lights of the shards that are read
+def Ask.load.lights(wants: List<&2, Bool>, ls: List<&2, St.Light>) -> List<&2, St.Light>:
+  match wants ls:
+    case Con{True{}, more} Con{light, rest}:
+      light <> Ask.load.lights(more, rest)
+    case Con{False{}, more} Con{_light, rest}:
+      Ask.load.lights(more, rest)
     case _ _:
-      IO.pure(Loaded, Loaded{[], []})
+      []
+
+# the run's shards, those that are read with what gots, theirs in order, holds
+def Ask.load.all(
+  wants: List<&2, Bool>,
+  ss: List<&2, S.Shard>,
+  gots: List<&2, Maybe<&2, S.Shard>>
+) -> Loaded:
+  match wants ss gots:
+    case Con{True{}, more} Con{sh, rest} Con{got, others}:
+      Ask.load.got(got, sh, Ask.load.all(more, rest, others))
+    case Con{False{}, more} Con{sh, rest} gots:
+      Ask.load.put(sh, Ask.load.all(more, rest, gots))
+    case _ _ _:
+      Loaded{[], []}
+
+# the run's shards beside their lights, read from their files now when
+# every, else those whose read in rs named labels
+def Ask.load(
+  +ss: List<&2, S.Shard>,
+  ls: List<&2, St.Light>,
+  every: Bool,
+  rs: List<&2, Rd.Read>
+) -> IO(Loaded):
+  +wants = Ask.load.wants(ss, every, rs)
+  do IO<Loaded>:
+    gots : List<&2, Maybe<&2, S.Shard>> <- St.Store.lits(Ask.load.lights(wants, ls))
+    return Ask.load.all(wants, ss, gots)
 
 # whether every instance of the pool is among the urls that ranked the run
 def Ask.every(insts: List<&2, St.Slot>, +ranked: List<&2, String>) -> Bool:

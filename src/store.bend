@@ -57,14 +57,16 @@
 # batch packed into the source writes it.
 # `Store.light(chars, f)` answers the shards of the sources `f` picks as
 # lights: their numbers, sources, code points, paragraph counts and latest
-# record ts from the set, no items. `Store.lit` reads the shard of one: the
+# record ts from the set, no items. `Store.lits` reads the shards of some: the
 # tail's number is in `tail.json` until that tail freezes and in `<n>.json`
 # from then on, so it is found in one or the other whatever is packed
 # meanwhile, and it begins with the paragraphs the light counted
-# (laws/QuestionsRunWhileIngestWrites.bend). It answers None when `sizes`
-# names another `swap` than the light's, the batch that last replaced the
-# source's shards, or the file is gone. `Store.held(dir)` reads every shard
-# of a set the same way, again when a swap came between.
+# (laws/QuestionsRunWhileIngestWrites.bend). It answers None for one when
+# `sizes` names another `swap` than the light's, the batch that last replaced
+# the source's shards, or the file is gone. Each source's `sizes` is read once,
+# after the last of the shards. `Store.held(dir)` reads every shard of a set
+# the same way, again when a swap came between. Both read the files one by one
+# and parse their texts side by side (laws/ShardsAreReadSideBySide.bend).
 # `Store.swap_shards(chars, s, ss, k)` replaces all of source `s`'s shards
 # of one size, as a source packed again from shard 1 needs (src/ingest.bend):
 # it writes `ss` and `sizes` as `Store.put_shards` would into
@@ -1076,22 +1078,62 @@ def Store.numbered(dir: String, num: U32) -> IO(Maybe<&2, S.Shard>):
     text : String <- Store.peek(dir ++ "/" ++ Store.pad(num) ++ ".json")
     return S.Shard.of_json(text)
 
-# the tail's shard when it is the one numbered num, else the one in the
-# file for that number
-def Store.shard.or(got: Maybe<&2, Tail>, dir: String, +num: U32) -> IO(Maybe<&2, S.Shard>):
-  match got:
-    case None{}:
-      Store.numbered(dir, num)
-    case Some{Tail{+sh, _covered}}:
-      Bool.pick(IO(Maybe<&2, S.Shard>), K.Packed.is(sh, num), IO.pure(Maybe<&2, S.Shard>, Some{sh}),
-        Store.numbered(dir, num))
+# where a shard is looked for: its source's directory, its number, and
+# whether it was frozen when its source's set was read
+type Place is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
+  Place{dir: String, num: U32, frozen: Bool}
 
-# the shard numbered num of a source directory whose tail had that number:
-# the tail while it has it, else the file it froze into, or None
-def Store.shard.open(+dir: String, +num: U32) -> IO(Maybe<&2, S.Shard>):
-  do IO<Maybe<&2, S.Shard>>:
-    text : String <- Store.peek(dir ++ "/tail.json")
-    Store.shard.or(Store.tail.json(Json.parse(text)), dir, num)
+# the text of a source directory's tail.json, "" for a shard that was frozen
+def Store.texts.tail(frozen: Bool, dir: String) -> IO(String):
+  match frozen:
+    case True{}:
+      IO.pure(String, "")
+    case False{}:
+      Store.peek(dir ++ "/tail.json")
+
+# the texts a shard is found in: of its source's tail when it was that, and
+# then of the file of its number, which it is in once it froze
+def Store.texts.at(place: Place) -> IO(K.Texts):
+  match place:
+    case Place{+dir, +num, frozen}:
+      do IO<K.Texts>:
+        tail : String <- Store.texts.tail(frozen, dir)
+        file : String <- Store.peek(dir ++ "/" ++ Store.pad(num) ++ ".json")
+        return K.Texts{num, tail, file}
+
+# the texts of the shards at places, in order
+def Store.texts(ps: List<&2, Place>) -> IO(List<&2, K.Texts>):
+  match ps:
+    case Nil{}:
+      IO.pure(List<&2, K.Texts>, [])
+    case Con{place, rest}:
+      do IO<List<&2, K.Texts>>:
+        ts : K.Texts <- Store.texts.at(place)
+        more : List<&2, K.Texts> <- Store.texts(rest)
+        return ts <> more
+
+# how many shards' texts are held at once
+def Store.found.most() -> Nat:
+  64n
+
+# the shards at places, in order, each None when it is in neither file: some
+# are read and then parsed side by side, then the next, so that the texts of
+# a long source are never all held; at most fuel times
+def Store.found.go(fuel: Nat, ps: List<&2, Place>) -> IO(List<&2, Maybe<&2, S.Shard>>):
+  match fuel ps:
+    case 1n+less Con{place, rest}:
+      +all = {place <> rest : List<&2, Place>}
+      do IO<List<&2, Maybe<&2, S.Shard>>>:
+        tss : List<&2, K.Texts> <- Store.texts(List.take(&2, Place, all, Store.found.most()))
+        got : List<&2, Maybe<&2, S.Shard>> = K.Packed.fork(5n, tss)
+        more : List<&2, Maybe<&2, S.Shard>> <- Store.found.go(less, List.drop(&2, Place, all, Store.found.most()))
+        return List.append(&2, Maybe<&2, S.Shard>, got, more)
+    case _ _:
+      IO.pure(List<&2, Maybe<&2, S.Shard>>, [])
+
+# the shards at places, in order, each None when it is in neither file
+def Store.found(+ps: List<&2, Place>) -> IO(List<&2, Maybe<&2, S.Shard>>):
+  Store.found.go(List.length(&2, Place, ps), ps)
 
 # a shard, or stop when its source directory lacks it
 def Store.shard.need(got: Maybe<&2, S.Shard>, dir: String, num: U32) -> IO(S.Shard):
@@ -1209,19 +1251,22 @@ def Store.shard.cons(got: Maybe<&2, S.Shard>, more: Maybe<&2, List<&2, S.Shard>>
     case _ _:
       None{}
 
-# the frozen shards of a source directory from the one numbered num on,
-# count of them, then its tail, or None when one is missing
-def Store.shards.read(count: Nat, +num: U32, +dir: String) -> IO(Maybe<&2, List<&2, S.Shard>>):
+# the shards of gots, or None when one is missing
+def Store.whole(gots: List<&2, Maybe<&2, S.Shard>>) -> Maybe<&2, List<&2, S.Shard>>:
+  match gots:
+    case Nil{}:
+      Some{[]}
+    case Con{got, rest}:
+      Store.shard.cons(got, Store.whole(rest))
+
+# the places of the frozen shards of a source directory from the one numbered
+# num on, count of them, then of its tail
+def Store.places(count: Nat, +num: U32, +dir: String) -> List<&2, Place>:
   match count:
     case 0n:
-      do IO<Maybe<&2, List<&2, S.Shard>>>:
-        tail : Maybe<&2, S.Shard> <- Store.shard.open(dir, num)
-        return Store.shard.cons(tail, Some{[]})
+      [Place{dir, num, False{}}]
     case 1n+rest:
-      do IO<Maybe<&2, List<&2, S.Shard>>>:
-        sh : Maybe<&2, S.Shard> <- Store.numbered(dir, num)
-        more : Maybe<&2, List<&2, S.Shard>> <- Store.shards.read(rest, U32.inc(num), dir)
-        return Store.shard.cons(sh, more)
+      Place{dir, num, True{}} <> Store.places(rest, U32.inc(num), dir)
 
 # the shards read of a set, when no swap came between: their source's sizes
 # file still names the swap the set does
@@ -1240,9 +1285,9 @@ def Store.shards.of(set: Maybe<&2, K.Held>, +dir: String) -> IO(Maybe<&2, List<&
       IO.pure(Maybe<&2, List<&2, S.Shard>>, Some{[]})
     case Some{K.Held{_covered, +swap, frozen, _tail}}:
       do IO<Maybe<&2, List<&2, S.Shard>>>:
-        got : Maybe<&2, List<&2, S.Shard>> <- Store.shards.read(List.length(&2, K.Sz, frozen), 1, dir)
+        gots : List<&2, Maybe<&2, S.Shard>> <- Store.found(Store.places(List.length(&2, K.Sz, frozen), 1, dir))
         now : Maybe<&2, K.Held> <- Store.set.file(dir)
-        return Store.shards.same(K.Packed.still(now, swap), got)
+        return Store.shards.same(K.Packed.still(now, swap), Store.whole(gots))
 
 # the shards read, else what follows
 def Store.shards.or(
@@ -1411,35 +1456,49 @@ def Store.light(chars: U32, +sels: List<&2, F.Sel>) -> IO(List<&2, Light>):
     names : List<&2, String> <- Store.names(dir)
     Store.light.dirs(names, sels, dir)
 
-# the shard of a light's number in its source directory
-def Store.lit.read(shard: S.Shard, dir: String) -> IO(Maybe<&2, S.Shard>):
-  match shard:
-    case S.Shard{n, _items, _sources, _chars, frozen}:
-      match frozen:
-        case True{}:
-          Store.numbered(dir, n)
-        case False{}:
-          Store.shard.open(dir, n)
+# where the shards of lights are looked for
+def Store.lits.places(ls: List<&2, Light>) -> List<&2, Place>:
+  match ls:
+    case Nil{}:
+      []
+    case Con{Light{S.Shard{n, _items, _sources, _chars, frozen}, _paras, dir, _swap, _last, _recs}, rest}:
+      Place{dir, n, frozen} <> Store.lits.places(rest)
 
-# the shard when no swap came between, else None
-def Store.lit.same(same: Bool, got: Maybe<&2, S.Shard>) -> Maybe<&2, S.Shard>:
-  match same:
+# the set of a source directory read now, or was when that is it
+def Store.set.again(known: Bool, was: Maybe<&2, K.Held>, dir: String) -> IO(Maybe<&2, K.Held>):
+  match known:
     case True{}:
-      got
+      IO.pure(Maybe<&2, K.Held>, was)
     case False{}:
-      None{}
+      Store.set.file(dir)
 
-# a light's shard read whole, whatever was packed after it was seen: its
-# paragraphs then are the first it has now, under the same labels
-# (laws/QuestionsRunWhileIngestWrites.bend); None when its source was
-# packed again from shard 1 meanwhile, or its file is gone
-def Store.lit(light: Light) -> IO(Maybe<&2, S.Shard>):
-  match light:
-    case Light{shard, _paras, +dir, swap, _last, _recs}:
-      do IO<Maybe<&2, S.Shard>>:
-        got : Maybe<&2, S.Shard> <- Store.lit.read(shard, dir)
-        now : Maybe<&2, K.Held> <- Store.set.file(dir)
-        return Store.lit.same(K.Packed.still(now, swap), got)
+# the shards gots read of the lights ls, None for those of a source packed
+# again meanwhile: the set of each source is read now, once for the lights
+# that follow one another; was is that of the directory last
+def Store.lits.kept(
+  ls: List<&2, Light>,
+  gots: List<&2, Maybe<&2, S.Shard>>,
+  +last: String,
+  was: Maybe<&2, K.Held>
+) -> IO(List<&2, Maybe<&2, S.Shard>>):
+  match ls gots:
+    case Con{Light{_shard, _paras, +dir, swap, _last, _recs}, rest} Con{got, more}:
+      do IO<List<&2, Maybe<&2, S.Shard>>>:
+        +now : Maybe<&2, K.Held> <- Store.set.again(String.eq(dir, last), was, dir)
+        others : List<&2, Maybe<&2, S.Shard>> <- Store.lits.kept(rest, more, dir, now)
+        return K.Packed.kept(got, swap, now) <> others
+    case _ _:
+      IO.pure(List<&2, Maybe<&2, S.Shard>>, [])
+
+# the shards of lights read whole, in order, whatever was packed after they
+# were seen: the paragraphs a light counted are the first its shard has now,
+# under the same labels (laws/QuestionsRunWhileIngestWrites.bend); None when
+# its source was packed again from shard 1 before the last of them was read,
+# or its file is gone
+def Store.lits(+ls: List<&2, Light>) -> IO(List<&2, Maybe<&2, S.Shard>>):
+  do IO<List<&2, Maybe<&2, S.Shard>>>:
+    gots : List<&2, Maybe<&2, S.Shard>> <- Store.found(Store.lits.places(ls))
+    Store.lits.kept(ls, gots, "", None{})
 
 # every source: the empty prefix
 def Store.every() -> List<&2, F.Sel>:

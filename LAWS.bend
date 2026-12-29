@@ -128,6 +128,7 @@ import ./laws/ShardJsonRefusesNonArrayItems.bend as ShardJsonRefusesNonArrayItem
 import ./laws/ShardJsonRoundTrips.bend as ShardJsonRoundTrips
 import ./laws/ShardLabelsNumberParagraphs.bend as ShardLabelsNumberParagraphs
 import ./laws/ShardRendersLabelledText.bend as ShardRendersLabelledText
+import ./laws/ShardsAreReadSideBySide.bend as ShardsAreReadSideBySide
 import ./laws/ShardsCoverEveryParagraph.bend as ShardsCoverEveryParagraph
 import ./laws/ShardSourcesSorted.bend as ShardSourcesSorted
 import ./laws/ShardsGiveBackRecords.bend as ShardsGiveBackRecords

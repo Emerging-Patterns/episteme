@@ -34,6 +34,10 @@
 # file it was cut short before, the file goes on naming that batch
 # (`swap_seen`), and a source that is only packed on, or mended, keeps the
 # name it had, so that no question begins again for that (`packed_on_same`).
+# So the file is looked at once, after the last of those shards was read, and
+# not after each: what it names then says of every one of them that it was
+# read before the source was packed again, whatever was done to the source
+# between that reading and the look (`kept_read`, `kept_on`).
 #
 # How far the shards are behind the log is said, not refused: a question
 # over shards that miss the last `left` batches is answered and ends with a
@@ -137,6 +141,17 @@ def among(sh: S.Shard, ss: List<&2, S.Shard>) -> Data:
     case Con{head, rest}:
       Either<&2, &2, {sh == head : S.Shard}, among(sh, rest)>
 
+# LAW: what the code makes of the texts of a source's files is the shard that
+# is found there: the tail read, or, when that has another number, the shard
+# text, the file of the number, holds
+law found_code:
+  for +numbered: List<&2, S.Shard>
+  for +tail: S.Shard
+  for +n: U32
+  for +text: String
+  for h: {S.Shard.of_json(text) == file(n, numbered) : Maybe<&2, S.Shard>}
+  {K.Packed.found.or(Some{tail}, n, text) == found(Files{numbered, tail}, n) : Maybe<&2, S.Shard>}
+
 # LAW: while the batch ys is packed after the records xs of a source, at
 # every step (any number of the shards that froze written, the tail written
 # or not), each shard the source had is found by its number, and its labels
@@ -230,6 +245,54 @@ law unnamed_seen:
   for +swap: U32
   for h: {U32.is_eq(0, swap) == False{} : Bool}
   {K.Packed.still(None{}, swap) == False{} : Bool}
+
+# what an ingest does to the set of a source that has shards: a step, or it
+# packs the source again from shard 1 into ss, with the batch covered
+type Turn is Data:
+  Goes{step: Step}
+  Again{covered: U32, ss: List<&2, S.Shard>}
+
+# the set st after the turns, in order
+def turned(turns: List<&2, Turn>, st: K.Held) -> K.Held:
+  match turns:
+    case Nil{}:
+      st
+    case Con{Goes{step}, rest}:
+      turned(rest, after([step], st))
+    case Con{Again{covered, ss}, rest}:
+      turned(rest, K.Packed.again(covered, ss))
+
+# whether no turn packs the source again with the batch swap
+def others(turns: List<&2, Turn>, +swap: U32) -> Bool:
+  match turns:
+    case Nil{}:
+      True{}
+    case Con{Goes{_step}, rest}:
+      others(rest, swap)
+    case Con{Again{covered, _ss}, rest}:
+      Bool.and(Bool.not(U32.is_eq(covered, swap)), others(rest, swap))
+
+# LAW: a shard that is kept by a look at the source's set after the turns
+# before and later was read, after those before, of the source the question
+# began with. No turn has the batch that source was last packed again with,
+# as swap_seen says
+law kept_read:
+  for +before: List<&2, Turn>
+  for +later: List<&2, Turn>
+  for +st: K.Held
+  for got: Maybe<&2, S.Shard>
+  for sh: S.Shard
+  for hn: {others(List.append(&2, Turn, before, later), K.Packed.swap(Some{st})) == True{} : Bool}
+  for hk: {K.Packed.kept(got, K.Packed.swap(Some{st}),
+    Some{turned(List.append(&2, Turn, before, later), st)}) == Some{sh} : Maybe<&2, S.Shard>}
+  {K.Packed.still(Some{turned(before, st)}, K.Packed.swap(Some{st})) == True{} : Bool}
+
+# LAW: and a shard of a source that was only packed on, or mended, is kept
+law kept_on:
+  for steps: List<&2, Step>
+  for +st: K.Held
+  for +got: Maybe<&2, S.Shard>
+  {K.Packed.kept(got, K.Packed.swap(Some{st}), Some{after(steps, st)}) == got : Maybe<&2, S.Shard>}
 
 # --- shards that grew while they were read ---
 

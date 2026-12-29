@@ -275,6 +275,75 @@ def Packed.is(sh: S.Shard, num: U32) -> Bool:
     case S.Shard{n, _items, _sources, _chars, _frozen}:
       U32.is_eq(n, num)
 
+# what was read to find the shard numbered num of a source: the text of its
+# tail.json, "" when the shard was frozen as the reading began, and, read
+# after it, that of the file of its number, "" when there is none
+type Texts is Data:
+  Texts{num: U32, tail: String, file: String}
+
+# the shard of a tail.json's parsed text, or None
+def Packed.tail.of(got: Maybe<&2, Value.Json>) -> Maybe<&2, S.Shard>:
+  match got:
+    case None{}:
+      None{}
+    case Some{js}:
+      S.Shard.of_value(Json.get(js, "shard"))
+
+# the tail sh when hit, else the shard file is the text of
+def Packed.found.if(hit: Bool, sh: S.Shard, file: String) -> Maybe<&2, S.Shard>:
+  match hit:
+    case True{}:
+      Some{sh}
+    case False{}:
+      S.Shard.of_json(file)
+
+# the shard numbered num: the tail when it has that number, else the one
+# file, that number's, is the text of
+def Packed.found.or(tail: Maybe<&2, S.Shard>, num: U32, file: String) -> Maybe<&2, S.Shard>:
+  match tail:
+    case None{}:
+      S.Shard.of_json(file)
+    case Some{+sh}:
+      Packed.found.if(Packed.is(sh, num), sh, file)
+
+# the shard in the texts read to find it, or None
+def Packed.found(ts: Texts) -> Maybe<&2, S.Shard>:
+  match ts:
+    case Texts{num, tail, file}:
+      Packed.found.or(Packed.tail.of(Json.parse(tail)), num, file)
+
+# the shard in each of the texts, in order
+def Packed.each(tss: List<&2, Texts>) -> List<&2, Maybe<&2, S.Shard>>:
+  match tss:
+    case Nil{}:
+      []
+    case Con{ts, rest}:
+      Packed.found(ts) <> Packed.each(rest)
+
+# half of a number, rounded up
+def Packed.half(num: Nat) -> Nat:
+  U32.to_nat(U32.shr(U32.inc(U32.from_nat(num))))
+
+# Packed.each, the texts cut in two cuts times and the halves read side by
+# side: `a b = f(x) g(y)` hands the two calls to two of the runtime's threads
+# (laws/ShardsAreReadSideBySide.bend)
+def Packed.fork(cuts: Nat, +tss: List<&2, Texts>) -> List<&2, Maybe<&2, S.Shard>>:
+  match cuts:
+    case 0n:
+      Packed.each(tss)
+    case 1n++less:
+      +half = Packed.half(List.length(&2, Texts, tss))
+      a b = Packed.fork(less, List.take(&2, Texts, tss, half)) Packed.fork(less, List.drop(&2, Texts, tss, half))
+      List.append(&2, Maybe<&2, S.Shard>, a, b)
+
+# --- shards of the source a question began with ---
+
+# a shard that was read of a source whose swap was swap when the question
+# began, None unless now, its set after the question's last shard was read,
+# still names that (laws/QuestionsRunWhileIngestWrites.bend, kept_read)
+def Packed.kept(got: Maybe<&2, S.Shard>, swap: U32, now: Maybe<&2, Held>) -> Maybe<&2, S.Shard>:
+  Bool.pick(Maybe<&2, S.Shard>, Packed.still(now, swap), got, None{})
+
 # --- the log's batches still to pack ---
 
 # what a read of shards does when left batches of the log are above the
