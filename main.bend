@@ -15,7 +15,9 @@
 # only those and the log's batches they do not hold yet, and takes
 # `Live.latest` of their records, which
 # is the same record (laws/ShowReadsOneSource.bend); otherwise it reads the
-# whole log. It prints the record as `Excerpt.render` writes one excerpt, with all its
+# line of the log an ingest noted for the id, and the batches not noted yet,
+# for the same record again (`Store.find`, laws/ShowFindsAnyId.bend). It
+# prints the record as `Excerpt.render` writes one excerpt, with all its
 # paragraphs or paragraph `n`; then, for a `ptr` of `file:<path>:<line>`, that
 # line of the file, and for `git:<repo>@<hash>`, what `git --no-lazy-fetch -C
 # <repo> show --stat --patch --end-of-options <hash>` prints. Commands run
@@ -194,28 +196,23 @@ def show.found(got: Maybe<&2, R.Record>, num: Maybe<&2, U32>, +arg: String) -> I
         case R.Record{_id, _ts, _source, _author, _thread, _parent, paras, _ptr}:
           show.rec(Cl.Cli.picked(num, paras), rec, arg)
 
-# the current record with the id, from a pass over the whole log
-def show.log(+id: String) -> IO(Maybe<&2, R.Record>):
-  do IO<Maybe<&2, R.Record>>:
-    log : List<&2, R.Record> <- St.Store.log()
-    return L.Live.find(id, log)
-
 # the record with the id among those a source's shards hold and the ones
-# of the log's batches not packed yet, or the whole log's when the source
-# has no shards
+# of the log's batches not packed yet, or the log's when the source has no
+# shards
 def show.held(+ss: List<&2, S.Shard>, waiting: List<&2, R.Record>, +id: String) -> IO(Maybe<&2, R.Record>):
   match ss:
     case Nil{}:
-      show.log(id)
+      St.Store.find(id)
     case Con{sh, rest}:
       IO.pure(Maybe<&2, R.Record>, L.Live.latest(id, waiting, L.Live.held(sh <> rest)))
 
 # the current record with the id: from the shards of the source it names
-# when it names one, and the log's batches not packed yet, else from the log
+# when it names one, and the log's batches not packed yet, else where the
+# log holds its last one
 def show.lookup(src: Maybe<&2, String>, +cap: U32, +id: String) -> IO(Maybe<&2, R.Record>):
   match src:
     case None{}:
-      show.log(id)
+      St.Store.find(id)
     case Some{named}:
       do IO<Maybe<&2, R.Record>>:
         +mark : U32 <- St.Store.mark(cap)

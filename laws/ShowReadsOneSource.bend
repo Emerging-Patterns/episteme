@@ -21,8 +21,8 @@
 # keeping its place in the shards changes nothing `show` prints. While the
 # shards miss the log's last batches, as while an ingest runs, `show` reads
 # those batches too, and what they say of the id is the last word on it
-# (`Live.latest`, `show_waiting`). Every other id is found with `Live.find`
-# over the whole log.
+# (`Live.latest`, `show_waiting`). Every other id is looked up where an ingest
+# noted its lines (laws/ShowFindsAnyId.bend).
 # also rests on: laws/LiveKeepsLastVersion.bend,
 # laws/ChangedRecordKeepsItsPlace.bend and laws/ShardsGiveBackRecords.bend
 import Base
