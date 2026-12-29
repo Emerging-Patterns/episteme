@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # `episteme serve` end to end on the synthetic fixture book: the tool table,
-# sources, show (a record, and a missing one), ask refused without a filter
-# or a question and with a malformed since, a filter given as a string and
+# sources, show (a record, a missing one, and a commit whose patch is too
+# large to hold), ask refused without a filter
+# or a question, with an argument that does not read and with a malformed
+# since, a filter given as a string and
 # as an array read alike, and a pool with no healthy instance answered as a
 # tool error while the server keeps serving; then, with a reader that ranks
 # the run (tests/fixtures/ranker.py), the best ranked printed and all of it
@@ -33,6 +35,20 @@ fail() { echo "serve: FAIL: $*" >&2; exit 1; }
 printf '{"shard_tokens": 100, "chars_per_token": 8000, "pool": [["http://127.0.0.1:1", 2]], "budget_tokens": 60000}\n' \
   > "$EPISTEME_HOME/config.json"
 "$bin" ingest records "$here/fixtures/records/tiny-book.jsonl" > /dev/null
+
+# two commits, one with a patch of 5 MB, shown by a git that is none
+mkdir "$work/bin"
+cat > "$work/bin/git" <<'EOF'
+#!/bin/sh
+echo " a.txt | 1 +"
+case "$*" in *"--patch --end-of-options big") head -c 5000000 /dev/zero | tr '\0' x ;; *--patch*) echo "+one line" ;; esac
+EOF
+chmod +x "$work/bin/git"
+export PATH="$work/bin:$PATH"
+for at in big small; do
+  printf '{"id":"git:repo@%s","ts":"2026-01-01T00:00:00.000Z","source":"git:repo","text":"a commit","ptr":"git:/a/repo@%s"}\n' "$at" "$at"
+done > "$work/commits.jsonl"
+"$bin" ingest records "$work/commits.jsonl" > /dev/null
 
 port=${SERVE_PORT:-18131}
 "$bin" serve --port "$port" 2> "$work/serve.err" &
@@ -76,6 +92,12 @@ id=$(grep -o '"id":"book:tiny/tiny-book[^"]*"' "$EPISTEME_HOME"/log/*.jsonl | he
 out=$(call show "{\"id\": \"$id\"}")
 case "$out" in "False	## book:tiny/tiny-book
 ### $id |"*) ;; *) fail "show $id: $out" ;; esac
+# a commit's patch; and one that there is no room for, said to be missing
+out=$(call show '{"id": "git:repo@small"}')
+case "$out" in *" a.txt | 1 +"*"+one line"*) ;; *) fail "show of a commit: $out" ;; esac
+out=$(call show '{"id": "git:repo@big"}')
+case "$out" in *" a.txt | 1 +"*"the patch is over 4 MiB, so only its files are listed; git -C /a/repo show big prints it"*) ;;
+  *) fail "show of a commit with a large patch: $(printf %s "$out" | cut -c1-300)" ;; esac
 out=$(call show '{"id": "nope"}')
 [ "$out" = "True	no record nope" ] || fail "show nope: $out"
 
@@ -83,6 +105,19 @@ out=$(call ask '{"question": "what"}')
 case "$out" in "True	a filter is required"*) ;; *) fail "ask without a filter: $out" ;; esac
 out=$(call ask '{"filter": "book:tiny/"}')
 [ "$out" = "True	ask needs a question" ] || fail "ask without a question: $out"
+
+# an argument that does not read refuses the call by name; one that is null
+# is as one not given
+unread() {
+  out=$(call ask "{\"question\": \"what\", \"filter\": \"book:tiny/\", $1}")
+  [ "$out" = "True	$2" ] || fail "ask with $1: $out"
+}
+unread '"author": ["Tiny"]' "ask takes a string as its author"
+unread '"since": 2026' "ask takes a string as its since"
+unread '"depth": [4000]' "ask takes a number as its depth"
+unread '"sinse": "2026-01-01"' "ask has no argument sinse; it has question, filter, since, author and depth"
+unread '"filter": ["book:tiny/", 7]' "ask takes a string or an array of strings as its filter"
+unread '"since": null, "author": null, "depth": null' "no reader instance is healthy"
 out=$(call ask '{"question": "what", "filter": "book:tiny/", "since": "soon"}')
 case "$out" in "True	--since takes"*) ;; *) fail "ask with a bad since: $out" ;; esac
 

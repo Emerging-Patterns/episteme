@@ -103,6 +103,50 @@ def Filter.hits(+sels: List<&2, Sel>, sources: List<&2, String>) -> Bool:
     case Con{src, rest}:
       List.any.if(_u => Filter.hits(sels, rest), Filter.picks(sels, src))
 
+# --- selectors that select nothing ---
+
+# a selector as a filter spells it
+def Filter.text(sel: Sel) -> String:
+  match sel:
+    case Exact{text}:
+      text
+    case Prefix{text}:
+      text
+
+# True when a selector selects a source of some shard, each given by its
+# sources
+def Filter.met(+sel: Sel, shards: List<&2, List<&2, String>>) -> Bool:
+  match shards:
+    case Nil{}:
+      False{}
+    case Con{srcs, rest}:
+      List.any.if(_u => Filter.met(sel, rest), Filter.hits([sel], srcs))
+
+# a selector's text ahead of rest, or rest when it was met
+def Filter.unmet.if(met: Bool, text: String, rest: List<&2, String>) -> List<&2, String>:
+  match met:
+    case True{}:
+      rest
+    case False{}:
+      text <> rest
+
+# the selectors of a filter that select no source of the shards it hits
+def Filter.unmet(sels: List<&2, Sel>, +shards: List<&2, List<&2, String>>) -> List<&2, String>:
+  match sels:
+    case Nil{}:
+      []
+    case Con{+sel, rest}:
+      Filter.unmet.if(Filter.met(sel, shards), Filter.text(sel), Filter.unmet(rest, shards))
+
+# the line that says which selectors select no source, "" when all do
+def Filter.unmet.line(texts: List<&2, String>) -> String:
+  match texts:
+    case Nil{}:
+      ""
+    case Con{text, rest}:
+      String.concat(["no source matches ", String.join(text <> rest, ", "),
+        "; run \"episteme sources\" to list them"])
+
 # --- refusals ---
 
 # a selector the store refuses, and the message a filter holding it is

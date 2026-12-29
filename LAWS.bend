@@ -21,6 +21,7 @@
 # laws/ShardsCoverEveryParagraph.bend (shards),
 # laws/ShardHoldsOneSource.bend (shards split by source),
 # laws/FilterHitsChosenSources.bend (the filter),
+# laws/FilterSaysWhatItMissed.bend (a part of it that selects no source),
 # laws/SinceKeepsRecentShards.bend (--since),
 # laws/FilterComesBeforeTheBudget.bend (what --since and --author leave out),
 # laws/ResolveKeepsNamedParagraphs.bend (excerpts),
@@ -37,7 +38,8 @@
 # trusted in the reader (`deploy/f2/`), not proved here: the laws constrain
 # labels, how ranks order what is printed, and the print budget, not that
 # the ranked order is the right one for the question,
-# laws/ToolQueryIsCliQuery.bend (the server's tool calls),
+# laws/ToolQueryIsCliQuery.bend and
+# laws/ToolReadsEveryArgument.bend (the server's tool calls),
 # laws/TelemetryLineOfARun.bend (telemetry),
 # laws/CliNamesItsCommands.bend (the command line, src/cli.bend), and
 # laws/HitsCountRecalled.bend and laws/CoverageAddsOverExcerpts.bend (the
@@ -74,6 +76,7 @@ import ./laws/FilterComesBeforeTheBudget.bend as FilterComesBeforeTheBudget
 import ./laws/FilterHitsChosenSources.bend as FilterHitsChosenSources
 import ./laws/FilterParseSplitsAndTrims.bend as FilterParseSplitsAndTrims
 import ./laws/FilterRefusesCoveredSelectors.bend as FilterRefusesCoveredSelectors
+import ./laws/FilterSaysWhatItMissed.bend as FilterSaysWhatItMissed
 import ./laws/FinalFeedNotInParagraph.bend as FinalFeedNotInParagraph
 import ./laws/FooterNamesFailedShards.bend as FooterNamesFailedShards
 import ./laws/FreezingIsStable.bend as FreezingIsStable
@@ -161,6 +164,7 @@ import ./laws/SourcesCountsEachSource.bend as SourcesCountsEachSource
 import ./laws/SourceSplitIsOnePass.bend as SourceSplitIsOnePass
 import ./laws/TelemetryLineOfARun.bend as TelemetryLineOfARun
 import ./laws/ToolQueryIsCliQuery.bend as ToolQueryIsCliQuery
+import ./laws/ToolReadsEveryArgument.bend as ToolReadsEveryArgument
 import ./laws/TotalsRowOfTwo.bend as TotalsRowOfTwo
 import ./laws/TotalSumsRows.bend as TotalSumsRows
 import ./laws/TouchingSpanNotRecalled.bend as TouchingSpanNotRecalled

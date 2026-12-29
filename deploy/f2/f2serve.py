@@ -577,7 +577,7 @@ class States:
                 print("the state at %s is %s; a question that needs it reads its shard anew" % (self.path(k), e), flush=True)
                 self.bad.add(k)
             raise
-        return blob, self.try_null(k)
+        return blob, self.try_null(k, f2pass.head(blob).null)
 
     def stage(self, k):
         """k's packed state as the host holds it (from RAM, else read from
@@ -592,15 +592,31 @@ class States:
     def prefetch(self, k):
         """k's state staged on the reader thread: read from disk if RAM
         lacks it, and sent to the GPU, while the GPU scores other shards"""
-        return self.reader.apply_async(self.stage, (k,))
+        return self.reader.apply_async(self.staged, (k,))
 
-    def try_null(self, k):
-        """k's word null from its file, or None when it was not made yet or cannot be read"""
+    def staged(self, k):
+        """stage(k), or None when it failed: the device had no room for the
+        state, or its file is none. Whoever needs the state then takes it
+        with nothing staged (get), where a failure is dealt with. The error
+        itself is not handed on: a result that raises it is held by the frames
+        it is raised through, and they by it, so the pass that waited, with
+        all the states it had on the device, stayed until Python looked for
+        cycles, and the device had no room for the next question's either"""
+        try:
+            return self.stage(k)
+        except Exception:
+            return None
+
+    def try_null(self, k, many):
+        """k's word null from its file, a score for each of its many
+        paragraphs, or None when it was not made yet, cannot be read or
+        holds another number of them: it is made again then"""
         if WORDNULLS <= 0:
             return None
         try:
             if kept(self.null_path(k)):
-                return floats(self.null_path(k))
+                wn = floats(self.null_path(k))
+                return wn if len(wn) == many else None
         except (OSError, ValueError):
             pass
         return None
@@ -618,7 +634,7 @@ class States:
         GPU lock. Answers {k: null}."""
         out, words = {}, None
         for k, state, na in need:
-            wn = self.try_null(k)
+            wn = self.try_null(k, len(na))
             if wn is None:
                 if words is None:
                     words = pool() if pool is not None else []
@@ -659,13 +675,8 @@ class States:
             self.n["gpu"] += 1
             return self.gpu[k][0]
         try:  # a file that is not a state (cut short, another layout's) is a miss like an empty one: the shard is read anew
-            have = None
-            if loading is not None:
-                try:
-                    have = loading.get()
-                except f2pass.NoRoom:  # the device had no room to stage it: it is sent as it is taken, with room made for it
-                    pass
-            if have is None:
+            have = loading.get() if loading is not None else None
+            if have is None:  # nothing was staged: it is sent as it is taken, with room made for it
                 if k in self.ram:
                     have = self.ram[k][0] + (None, True)
                 elif self.kept(k):
@@ -674,7 +685,7 @@ class States:
             have = None
         new = have is None
         if new:
-            have = roomy(lambda: model.prefill(shard)), self.try_null(k), None, False
+            have = roomy(lambda: model.prefill(shard)), self.try_null(k, len(shard["spans"])), None, False
         blob, null, ticket, had = have
         if k in self.ram:
             self.ram.move_to_end(k)
@@ -818,6 +829,8 @@ def recall(path):
         for k, n in zip(d["keys"], d["lens"]):
             got.append((tuple(k), flat[at:at + n]))
             at += n
+        if at != len(flat):  # cut short: a question it has the end of would be ranked by the wrong scores
+            return 0
     except Exception:
         return 0
     with META:
@@ -1007,7 +1020,10 @@ class Run:
         time, more than ENOUGH others are read likeliest first (places);
         fewer in the run's order, in which their states lie together on a
         disk, and then those without one, likeliest first. What is unread
-        when the run is late is left (leave)."""
+        when the run is late is left (leave). A question longer than a pass
+        can hold is refused (Unfit)."""
+        if model.tokens(q) > f2pass.TOKENS:
+            raise Unfit("the question is %d tokens long and the reader takes at most %d: ask a shorter one" % (model.tokens(q), f2pass.TOKENS))
         tier = lambda k: 0 if k in STATES.gpu else 1 if k in STATES.ram else 2
         self.q, self.many, self.got = q, len(self.shards) > 1, {}
         with META:
@@ -1153,6 +1169,8 @@ class Run:
             try:
                 state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial if asked else None, self.pool, among)
             except f2pass.NoRoom:
+                if batch:  # none beside the states in hand: it is the next pass's first, with none beside it
+                    break
                 self.full(k, runs)
                 continue
             batch.append((k, state, null, where))
@@ -1271,6 +1289,19 @@ class Lacking(Exception):
     """the store holds some of a run's shards and not the others"""
 
 
+class Unfit(Exception):
+    """a question no pass can hold, or a shard whose file does not read"""
+
+
+def held(source, n):
+    """the store's shard of a source by its number, None when it has none;
+    Unfit when its file does not read, with the shard's name"""
+    try:
+        return STORE.shard(source, n)
+    except (ValueError, LookupError, TypeError) as e:
+        raise Unfit("shard %d of %s does not read: %r" % (n, source, e)) from e
+
+
 def notice(question, names, who=(), depth=None, since=None):
     """rank the run's shards, for the authors in who when any are named, from
     the ts since on when there is one, and no deeper than depth tokens when
@@ -1283,7 +1314,7 @@ def notice(question, names, who=(), depth=None, since=None):
     names = [(nm["source"], int(nm["n"])) for nm in names]
     STORE.ahead([STORE.files(*nm) for nm in names])  # with no lock held: most of the disk's time is spent here
     with META:
-        found = [(nm, STORE.shard(*nm)) for nm in names]
+        found = [(nm, held(*nm)) for nm in names]
     found = [(nm, s) for nm, s in found if s]
     if 0 < len(found) < len(names):
         raise Lacking("the store holds %d of the run's %d shards" % (len(found), len(names)))
@@ -1323,7 +1354,7 @@ def answer_named(source, n, question):
         k = names.get((source, n))
         if k in picks:
             return picks[k]
-        sh = STORE.shard(source, n)
+        sh = held(source, n)
     return None if sh is None else Run([sh]).pick(question, SHARD_BUDGET)[key_of(sh)]
 
 
@@ -1377,6 +1408,8 @@ class Handler(BaseHTTPRequestHandler):
             ms = (time.time() - t) * 1000
         except Lacking as e:
             return self.send(503, {"error": str(e)})
+        except Unfit as e:
+            return self.send(500, {"error": str(e)})
         except Exception as e:
             traceback.print_exc()  # the reply holds the error's first line; where it came from goes to the log
             return self.send(500, {"error": repr(e)[:300]})
