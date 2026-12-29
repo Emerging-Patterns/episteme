@@ -39,7 +39,8 @@
 # labels, how ranks order what is printed, and the print budget, not that
 # the ranked order is the right one for the question,
 # laws/ToolQueryIsCliQuery.bend and
-# laws/ToolReadsEveryArgument.bend (the server's tool calls),
+# laws/ToolReadsEveryArgument.bend (the server's tool calls;
+# laws/CallAnswersAsItsProcess.bend says how each is run),
 # laws/TelemetryLineOfARun.bend (telemetry),
 # laws/CliNamesItsCommands.bend (the command line, src/cli.bend), and
 # laws/HitsCountRecalled.bend and laws/CoverageAddsOverExcerpts.bend (the
@@ -57,6 +58,7 @@ import ./laws/BareDotIsNoSource.bend as BareDotIsNoSource
 import ./laws/BestRankedArePrinted.bend as BestRankedArePrinted
 import ./laws/BlankLinesSeparateParagraphs.bend as BlankLinesSeparateParagraphs
 import ./laws/BookPacksIntoShards.bend as BookPacksIntoShards
+import ./laws/CallAnswersAsItsProcess.bend as CallAnswersAsItsProcess
 import ./laws/ChangedRecordKeepsItsPlace.bend as ChangedRecordKeepsItsPlace
 import ./laws/ChatSourceDirName.bend as ChatSourceDirName
 import ./laws/CliNamesItsCommands.bend as CliNamesItsCommands
@@ -132,6 +134,8 @@ import ./laws/ResolveCountsUnknownLabels.bend as ResolveCountsUnknownLabels
 import ./laws/ResolveKeepsNamedParagraphs.bend as ResolveKeepsNamedParagraphs
 import ./laws/SchemaAdmitsShardLabels.bend as SchemaAdmitsShardLabels
 import ./laws/ScoreHitsCountsOverlaps.bend as ScoreHitsCountsOverlaps
+import ./laws/ServeCallIsNoCommand.bend as ServeCallIsNoCommand
+import ./laws/ServeRunsOneProgram.bend as ServeRunsOneProgram
 import ./laws/ShardHoldsOneSource.bend as ShardHoldsOneSource
 import ./laws/ShardJsonRefusesBadRange.bend as ShardJsonRefusesBadRange
 import ./laws/ShardJsonRefusesEmptyRecord.bend as ShardJsonRefusesEmptyRecord
