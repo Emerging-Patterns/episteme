@@ -114,6 +114,91 @@ def Live.find(+id: String, xs: List<&2, R.Record>) -> Maybe<&2, R.Record>:
       Live.found.at(String.eq(Live.id(x), id), _u => Live.has(Live.id(x), rest),
         Live.gone(x), x, Live.find(id, rest))
 
+# --- records by their ids ---
+
+# records split in two by a bit of a number made of their ids, each part by
+# the next bit, down to the few whose numbers end in the same bits. A source
+# has tens of thousands of records and a batch thousands, so a record is
+# looked up among those few and not compared with every one
+type Tree is Data:
+  Tip{recs: List<&2, R.Record>}
+  Fork{even: Tree, odd: Tree}
+
+# how many bits a tree is split by
+def Live.deep() -> Nat:
+  12n
+
+# a number made of all of an id
+def Live.number(id: String) -> U32:
+  match id:
+    case SNil{}:
+      0
+    case SCon{chr, rest}:
+      U32.add(Char.to_u32(chr), U32.mul(31, Live.number(rest)))
+
+# the part of a tree for one value of a bit
+def Live.part(tree: Tree, odd: Bool) -> Tree:
+  match tree odd:
+    case Tip{recs} _:
+      Tip{recs}
+    case Fork{_even, part} True{}:
+      part
+    case Fork{part, _odd} False{}:
+      part
+
+# the tree whose part for the bit's value is part, and the other
+def Live.join(odd: Bool, part: Tree, other: Tree) -> Tree:
+  match odd:
+    case True{}:
+      Fork{other, part}
+    case False{}:
+      Fork{part, other}
+
+# the records of a tree that is split no further
+def Live.tip(tree: Tree) -> List<&2, R.Record>:
+  match tree:
+    case Tip{recs}:
+      recs
+    case Fork{_even, _odd}:
+      []
+
+# whether a number is odd
+def Live.odd(num: U32) -> Bool:
+  U32.is_eq(U32.and(num, 1), 1)
+
+# the tree with rec, whose number is num, ahead of the records it is among
+def Live.plant(deep: Nat, +num: U32, rec: R.Record, +tree: Tree) -> Tree:
+  match deep:
+    case 0n:
+      Tip{rec <> Live.tip(tree)}
+    case 1n+less:
+      +odd = Live.odd(num)
+      Live.join(odd, Live.plant(less, U32.shr(num), rec, Live.part(tree, odd)), Live.part(tree, Bool.not(odd)))
+
+# the records of a tree among which one of the number num is
+def Live.among(deep: Nat, +num: U32, tree: Tree) -> List<&2, R.Record>:
+  match deep:
+    case 0n:
+      Live.tip(tree)
+    case 1n+less:
+      Live.among(less, U32.shr(num), Live.part(tree, Live.odd(num)))
+
+# the tree with one more record, ahead of those near it
+def Live.grow(+x: R.Record, tree: Tree) -> Tree:
+  Live.plant(Live.deep(), Live.number(Live.id(x)), x, tree)
+
+# the tree of records
+def Live.tree(xs: List<&2, R.Record>) -> Tree:
+  match xs:
+    case Nil{}:
+      Tip{[]}
+    case Con{x, rest}:
+      Live.grow(x, Live.tree(rest))
+
+# the records of a tree among which all with the id are, in order
+def Live.near(id: String, tree: Tree) -> List<&2, R.Record>:
+  Live.among(Live.deep(), Live.number(id), tree)
+
 # --- reading a source's records back from its shards ---
 
 # True when a line's record id is the one the line before was of
@@ -219,10 +304,60 @@ def Live.added(m: List<&2, R.Record>, zs: List<&2, R.Record>) -> List<&2, R.Reco
 def Live.next(+m: List<&2, R.Record>, +ys: List<&2, R.Record>) -> List<&2, R.Record>:
   List.append(&2, R.Record, Live.kept(m, ys), Live.added(m, Live.of(ys)))
 
+# Live.kept of the records whose tree is tree
+def Live.kept.by(m: List<&2, R.Record>, +tree: Tree) -> List<&2, R.Record>:
+  match m:
+    case Nil{}:
+      []
+    case Con{+r, rest}:
+      +few = Live.near(Live.id(r), tree)
+      Live.kept.one(Live.has(Live.id(r), few), r, Live.find(Live.id(r), few), Live.kept.by(rest, tree))
+
+# records by their ids beside those of them that are current
+type Now is Data:
+  Now{tree: Tree, recs: List<&2, R.Record>}
+
+# one more record ahead: it is current when none of the others has its id and
+# it is no removal
+def Live.now.put(+x: R.Record, got: Now) -> Now:
+  match got:
+    case Now{+tree, recs}:
+      Now{Live.grow(x, tree), Live.put(Live.has(Live.id(x), Live.near(Live.id(x), tree)), Live.gone(x), x, recs)}
+
+# records by their ids beside Live.of them
+def Live.now(xs: List<&2, R.Record>) -> Now:
+  match xs:
+    case Nil{}:
+      Now{Live.tree([]), []}
+    case Con{x, rest}:
+      Live.now.put(x, Live.now(rest))
+
+# the records of zs whose id none of a tree has, in order: Live.added of the
+# records whose tree it is
+def Live.added.by(zs: List<&2, R.Record>, +tree: Tree) -> List<&2, R.Record>:
+  match zs:
+    case Nil{}:
+      []
+    case Con{+z, rest}:
+      Live.less.if(Live.has(Live.id(z), Live.near(Live.id(z), tree)), z, Live.added.by(rest, tree))
+
+# the records m after the batch whose records by their ids, and whose current
+# ones, now holds
+def Live.next.in(+m: List<&2, R.Record>, now: Now) -> List<&2, R.Record>:
+  match now:
+    case Now{tree, recs}:
+      List.append(&2, R.Record, Live.kept.by(m, tree), Live.added.by(recs, Live.tree(m)))
+
+# Live.next, each record looked up among the few its id leads to and not
+# compared with every one of the other list
+def Live.next.by(+m: List<&2, R.Record>, ys: List<&2, R.Record>) -> List<&2, R.Record>:
+  Live.next.in(m, Live.now(ys))
+
 # a source's shards packed again, from shard 1, from the records they hold
 # after the batch ys
-def Live.repack(+cap: U32, ss: List<&2, S.Shard>, +ys: List<&2, R.Record>) -> List<&2, S.Shard>:
-  S.Shard.pack(cap, 1, Live.next(Live.held(ss), ys))
+def Live.repack(+cap: U32, ss: List<&2, S.Shard>, ys: List<&2, R.Record>) -> List<&2, S.Shard>:
+  S.Shard.pack(cap, 1, Live.next.by(Live.held(ss), ys))
+
 # --- the source an id names ---
 
 # what the text from chr on gives: the text before its last "@" when the

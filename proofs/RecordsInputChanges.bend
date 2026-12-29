@@ -10,6 +10,42 @@ import ../laws/defs/CurrentRecords.bend as D2
 import ../laws/defs/InputRecords.bend as D1
 import ./lemmas/CurrentFacts.bend as M1
 import ./lemmas/PackingSteps.bend as M2
+import ./lemmas/RecordsById.bend as M3
+
+# the records by their ids beside the last of them are the tree of the
+# records and those no later one has the id of
+law last_both:
+  for xs: List<&2, R.Record>
+  {I.Intake.last.go(xs) == I.Lasts{L.Live.tree(xs), D1.lasts(xs)} : I.Lasts}
+
+def last_both(xs):
+  match xs:
+    case Nil{}:
+      {==}
+    case Con{+x, +rest}:
+      %Equal.sym(I.Lasts, I.Intake.last.go(rest), I.Lasts{L.Live.tree(rest), D1.lasts(rest)}, last_both(rest))
+        : {I.Intake.last.put(x, _) == I.Lasts{L.Live.tree(x <> rest), D1.lasts(x <> rest)} : I.Lasts}
+      %M3.near_has(L.Live.id(x), rest)
+        : {I.Lasts{L.Live.tree(x <> rest), I.Intake.put(Bool.not(L.Live.has(L.Live.id(x),
+            L.Live.near(L.Live.id(x), L.Live.tree(rest)))), x, D1.lasts(rest))}
+          == I.Lasts{L.Live.tree(x <> rest), I.Intake.put(Bool.not(_), x, D1.lasts(rest))} : I.Lasts}
+      {==}
+
+def Laws.input_last(xs):
+  Equal.cong(I.Lasts, List<&2, R.Record>, got => I.Intake.last.recs(got), I.Intake.last.go(xs),
+    I.Lasts{L.Live.tree(xs), D1.lasts(xs)}, last_both(xs))
+
+def Laws.input_each(held, xs):
+  match xs:
+    case Nil{}:
+      {==}
+    case Con{+x, +rest}:
+      %Laws.input_each(held, rest)
+        : {I.Intake.one(L.Live.near(L.Live.id(x), L.Live.tree(held)), x, I.Intake.ones(held, rest))
+          == I.Intake.one(held, x, _) : List<&2, R.Record>}
+      Equal.cong(Maybe<&2, R.Record>, List<&2, R.Record>, cur => I.Intake.vs(cur, x, I.Intake.ones(held, rest)),
+        L.Live.pick(L.Live.id(x), L.Live.near(L.Live.id(x), L.Live.tree(held))), L.Live.pick(L.Live.id(x), held),
+        M3.near_pick(L.Live.id(x), held))
 
 def Laws.input_same(held, x, h, e, s):
   %Equal.sym(Maybe<&2, R.Record>, L.Live.pick(L.Live.id(x), held), Some{h}, e)
@@ -163,14 +199,27 @@ def vs_frame(
     case Some{h}:
       ch_frame(I.Intake.same(h, x), x, rest, i, ex, er)
 
-def Laws.input_frame(i, held, xs, h):
+# what the records each give keeps an id they lack missing
+law each_frame:
+  for +i: String
+  for +held: List<&2, R.Record>
+  for xs: List<&2, R.Record>
+  for +h: {L.Live.has(i, xs) == False{} : Bool}
+  {L.Live.has(i, D1.each(held, xs)) == False{} : Bool}
+
+def each_frame(i, held, xs, h):
   match xs:
     case Nil{}:
       {==}
     case Con{+x, +rest}:
-      vs_frame(L.Live.pick(L.Live.id(x), held), x, I.Intake.ones(held, rest), i,
+      vs_frame(L.Live.pick(L.Live.id(x), held), x, D1.each(held, rest), i,
         M1.or_fl(String.eq(L.Live.id(x), i), L.Live.has(i, rest), h),
-        Laws.input_frame(i, held, rest, M1.or_fr(String.eq(L.Live.id(x), i), L.Live.has(i, rest), h)))
+        each_frame(i, held, rest, M1.or_fr(String.eq(L.Live.id(x), i), L.Live.has(i, rest), h)))
+
+def Laws.input_frame(i, held, xs, h):
+  %Equal.sym(List<&2, R.Record>, I.Intake.ones(held, xs), D1.each(held, xs), Laws.input_each(held, xs))
+    : {L.Live.has(i, _) == False{} : Bool}
+  each_frame(i, held, xs, h)
 
 # a removal kept or not, against the specification's
 def lacks_step(
@@ -198,8 +247,11 @@ def lacks_spec(held, xs):
     case Nil{}:
       {==}
     case Con{+h, +rest}:
-      lacks_step(Bool.not(L.Live.has(L.Live.id(h), xs)), h, I.Intake.lacks(rest, xs),
-        D1.lacking(rest, xs), lacks_spec(rest, xs))
+      %M3.near_has(L.Live.id(h), xs)
+        : {I.Intake.lacks(h <> rest, xs)
+          == D1.removals(D1.lacking.if(Bool.not(_), h, D1.lacking(rest, xs))) : List<&2, R.Record>}
+      lacks_step(Bool.not(L.Live.has(L.Live.id(h), L.Live.near(L.Live.id(h), L.Live.tree(xs)))), h,
+        I.Intake.lacks(rest, xs), D1.lacking(rest, xs), lacks_spec(rest, xs))
 
 def Laws.complete_lacking(held, xs):
   Equal.cong(List<&2, R.Record>, List<&2, R.Record>,

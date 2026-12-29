@@ -4,6 +4,23 @@ import ../../src/record.bend as R
 import ../../src/live.bend as L
 import ../../src/intake.bend as I
 
+# what the records give against the current records held, each on its own,
+# in order
+def each(+held: List<&2, R.Record>, xs: List<&2, R.Record>) -> List<&2, R.Record>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{x, rest}:
+      I.Intake.one(held, x, each(held, rest))
+
+# the records of xs whose id no later record of xs has, in order
+def lasts(xs: List<&2, R.Record>) -> List<&2, R.Record>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{+x, +rest}:
+      I.Intake.put(Bool.not(L.Live.has(L.Live.id(x), rest)), x, lasts(rest))
+
 # h ahead of rest when keep
 def lacking.if(keep: Bool, h: R.Record, rest: List<&2, R.Record>) -> List<&2, R.Record>:
   match keep:
