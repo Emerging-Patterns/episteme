@@ -22,6 +22,7 @@
 # laws/ShardHoldsOneSource.bend (shards split by source),
 # laws/FilterHitsChosenSources.bend (the filter),
 # laws/SinceKeepsRecentShards.bend (--since),
+# laws/FilterComesBeforeTheBudget.bend (what --since and --author leave out),
 # laws/ResolveKeepsNamedParagraphs.bend (excerpts),
 # laws/IngestKeepsRecordsThatFit.bend (ingest),
 # laws/QuestionsRunWhileIngestWrites.bend (questions beside an ingest),
@@ -67,6 +68,7 @@ import ./laws/ExcerptsFitBudget.bend as ExcerptsFitBudget
 import ./laws/ExcerptsRenderAsText.bend as ExcerptsRenderAsText
 import ./laws/ExtendResumesPack.bend as ExtendResumesPack
 import ./laws/FailedReadsListed.bend as FailedReadsListed
+import ./laws/FilterComesBeforeTheBudget.bend as FilterComesBeforeTheBudget
 import ./laws/FilterHitsChosenSources.bend as FilterHitsChosenSources
 import ./laws/FilterParseSplitsAndTrims.bend as FilterParseSplitsAndTrims
 import ./laws/FilterRefusesCoveredSelectors.bend as FilterRefusesCoveredSelectors

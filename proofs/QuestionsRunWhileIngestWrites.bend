@@ -1069,7 +1069,7 @@ def seen_ranked.step(
   label: String,
   rank: U32,
   rest: List<&2, Laws.Named>
-) -> {Rd.Read.seen.put(late, label, [rank], (Laws.labels(rest), Laws.ranks(rest)))
+) -> {Rd.Read.without.put(late, label, [rank], (Laws.labels(rest), Laws.ranks(rest)))
     == (Laws.labels(Laws.early.if(late, Laws.Named{label, rank}, rest)),
       Laws.ranks(Laws.early.if(late, Laws.Named{label, rank}, rest))) : List<&2, String> & List<&2, U32>}:
   match late:
@@ -1086,9 +1086,9 @@ def Laws.seen_ranked(late, ps):
     case Con{+nm, +rest}:
       match nm:
         case Laws.Named{+label, +rank}:
-          %Equal.sym(List<&2, String> & List<&2, U32>, Rd.Read.seen.go(Laws.labels(rest), Laws.ranks(rest), late),
+          %Equal.sym(List<&2, String> & List<&2, U32>, Rd.Read.without.go(Laws.labels(rest), Laws.ranks(rest), late),
             (Laws.labels(Laws.early(rest, late)), Laws.ranks(Laws.early(rest, late))), Laws.seen_ranked(late, rest))
-            : {Rd.Read.seen.put(E.Excerpt.known(label, late), label, [rank], _)
+            : {Rd.Read.without.put(E.Excerpt.known(label, late), label, [rank], _)
               == (Laws.labels(Laws.early(Laws.Named{label, rank} <> rest, late)),
                 Laws.ranks(Laws.early(Laws.Named{label, rank} <> rest, late))) : List<&2, String> & List<&2, U32>}
           seen_ranked.step(E.Excerpt.known(label, late), label, rank, Laws.early(rest, late))
@@ -1099,7 +1099,7 @@ def seen_unranked.step(
   label: String,
   rank: U32,
   rest: List<&2, Laws.Named>
-) -> {Rd.Read.seen.put(late, label, [], (Laws.labels(rest), []))
+) -> {Rd.Read.without.put(late, label, [], (Laws.labels(rest), []))
     == (Laws.labels(Laws.early.if(late, Laws.Named{label, rank}, rest)), []) : List<&2, String> & List<&2, U32>}:
   match late:
     case False{}:
@@ -1115,9 +1115,9 @@ def Laws.seen_unranked(late, ps):
     case Con{+nm, +rest}:
       match nm:
         case Laws.Named{+label, +rank}:
-          %Equal.sym(List<&2, String> & List<&2, U32>, Rd.Read.seen.go(Laws.labels(rest), [], late),
+          %Equal.sym(List<&2, String> & List<&2, U32>, Rd.Read.without.go(Laws.labels(rest), [], late),
             (Laws.labels(Laws.early(rest, late)), []), Laws.seen_unranked(late, rest))
-            : {Rd.Read.seen.put(E.Excerpt.known(label, late), label, [], _)
+            : {Rd.Read.without.put(E.Excerpt.known(label, late), label, [], _)
               == (Laws.labels(Laws.early(Laws.Named{label, rank} <> rest, late)), [])
               : List<&2, String> & List<&2, U32>}
           seen_unranked.step(E.Excerpt.known(label, late), label, rank, Laws.early(rest, late))

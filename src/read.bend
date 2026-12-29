@@ -353,101 +353,95 @@ def Read.n(sh: S.Shard) -> U32:
 
 # --- shards that grew while they were read ---
 
-# a label and the ranks beside it ahead of the ones kept, unless it is late
-def Read.seen.put(
-  late: Bool,
+# a label and the ranks beside it ahead of the ones kept, unless it is left
+# out
+def Read.without.put(
+  leave: Bool,
   label: String,
   rank: List<&2, U32>,
   kept: List<&2, String> & List<&2, U32>
 ) -> List<&2, String> & List<&2, U32>:
-  match late:
+  match leave:
     case True{}:
       kept
     case False{}:
       (ls, rks) = kept
       (label <> ls, List.append(&2, U32, rank, rks))
 
-# a read's labels but for those of the paragraphs late, and the rank each
-# kept one had
-def Read.seen.go(
+# a read's labels but for those among out, and the rank each kept one had
+def Read.without.go(
   ls: List<&2, String>,
   rks: List<&2, U32>,
-  +late: List<&2, S.Shard.Label()>
+  +out: List<&2, S.Shard.Label()>
 ) -> List<&2, String> & List<&2, U32>:
   match ls rks:
     case Nil{} _:
       ([], [])
     case Con{+l, rest} Nil{}:
-      Read.seen.put(E.Excerpt.known(l, late), l, [], Read.seen.go(rest, [], late))
+      Read.without.put(E.Excerpt.known(l, out), l, [], Read.without.go(rest, [], out))
     case Con{+l, rest} Con{rk, more}:
-      Read.seen.put(E.Excerpt.known(l, late), l, [rk], Read.seen.go(rest, more, late))
+      Read.without.put(E.Excerpt.known(l, out), l, [rk], Read.without.go(rest, more, out))
 
 # the read with the kept labels and ranks for its own
-def Read.seen.with(rd: Read, kept: List<&2, String> & List<&2, U32>) -> Read:
+def Read.without.with(rd: Read, kept: List<&2, String> & List<&2, U32>) -> Read:
   match rd:
     case Read{shard, inst, _labels, _ranks, ok, why, pn, pm, cn, ms}:
       (ls, rks) = kept
       Read{shard, inst, ls, rks, ok, why, pn, pm, cn, ms}
 
-# a read without the labels of the paragraphs late
-def Read.seen.one(+rd: Read, late: List<&2, S.Shard.Label()>) -> Read:
+# a read without the labels among out
+def Read.without.one(+rd: Read, out: List<&2, S.Shard.Label()>) -> Read:
   match rd:
     case Read{_shard, _inst, labels, ranks, _ok, _why, _pn, _pm, _cn, _ms}:
-      Read.seen.with(rd, Read.seen.go(labels, ranks, late))
+      Read.without.with(rd, Read.without.go(labels, ranks, out))
 
-# a shard of a run, by its number there, and the labels of the paragraphs it
-# has by now after the ones it had when the run began
-type Grown is Data:
-  Grown{shard: U32, late: List<&2, S.Shard.Label()>}
+# a shard of a run, by its number there, and labels of it that are left out
+# of its read
+type Out is Data:
+  Out{shard: U32, labels: List<&2, S.Shard.Label()>}
 
-# a shard that grew ahead of the others, one that did not left out
-def Read.grown.put(late: List<&2, S.Shard.Label()>, num: U32, rest: List<&2, Grown>) -> List<&2, Grown>:
-  match late:
+# a shard with labels to leave out ahead of the others, one with none not
+def Read.out.put(out: List<&2, S.Shard.Label()>, num: U32, rest: List<&2, Out>) -> List<&2, Out>:
+  match out:
     case Nil{}:
       rest
     case Con{one, more}:
-      Grown{num, one <> more} <> rest
+      Out{num, one <> more} <> rest
 
 # the shards of a run that have more paragraphs than the counts say, which
-# are those they had when it began
-def Read.grown(ss: List<&2, S.Shard>, counts: List<&2, Nat>) -> List<&2, Grown>:
+# are those they had when it began, and the labels of the ones after those
+def Read.grown(ss: List<&2, S.Shard>, counts: List<&2, Nat>) -> List<&2, Out>:
   match ss counts:
     case Con{+sh, rest} Con{count, more}:
-      Read.grown.put(List.drop(&2, S.Shard.Label(), S.Shard.labels(sh), count), Read.n(sh), Read.grown(rest, more))
+      Read.out.put(List.drop(&2, S.Shard.Label(), S.Shard.labels(sh), count), Read.n(sh), Read.grown(rest, more))
     case _ _:
       []
 
-# late when hit, else what follows
-def Read.late.if(
-  hit: Bool,
-  late: List<&2, S.Shard.Label()>,
-  next: Unit -> List<&2, S.Shard.Label()>
-) -> List<&2, S.Shard.Label()>:
+# out when hit, else none
+def Read.out.if(hit: Bool, out: List<&2, S.Shard.Label()>) -> List<&2, S.Shard.Label()>:
   match hit:
     case True{}:
-      late
+      out
     case False{}:
-      next(Unit{})
+      []
 
-# the paragraphs that came later into the shard numbered num, none when it
-# is not among those that grew
-def Read.late(+num: U32, grown: List<&2, Grown>) -> List<&2, S.Shard.Label()>:
-  match grown:
+# the labels left out of the read of the shard numbered num
+def Read.out(+num: U32, outs: List<&2, Out>) -> List<&2, S.Shard.Label()>:
+  match outs:
     case Nil{}:
       []
     case Con{one, rest}:
       match one:
-        case Grown{shard, late}:
-          Read.late.if(U32.is_eq(shard, num), late, _u => Read.late(num, rest))
+        case Out{shard, labels}:
+          List.append(&2, S.Shard.Label(), Read.out.if(U32.is_eq(shard, num), labels), Read.out(num, rest))
 
-# the reads without the labels of what came into their shards after the run
-# began
-def Read.seen(rs: List<&2, Read>, +grown: List<&2, Grown>) -> List<&2, Read>:
+# the reads without the labels left out of their shards
+def Read.without(rs: List<&2, Read>, +outs: List<&2, Out>) -> List<&2, Read>:
   match rs:
     case Nil{}:
       []
     case Con{+rd, rest}:
-      Read.seen.one(rd, Read.late(Read.shard(rd), grown)) <> Read.seen(rest, grown)
+      Read.without.one(rd, Read.out(Read.shard(rd), outs)) <> Read.without(rest, outs)
 
 # rd when it is the one, else what later finds
 def Read.find.if(hit: Bool, rd: Read, later: Unit -> Maybe<&2, Read>) -> Maybe<&2, Read>:
@@ -621,6 +615,27 @@ def Read.announce(
   depth: Maybe<&2, U32>
 ) -> Value.Json:
   Json.obj(Read.announce.fields(Read.notice.fields(question, Read.notice.names(names), who), depth))
+
+# the notice's fields, "since" after them when there is one
+def Read.dated.fields(fields: List<&1, String & Value.Json>, since: Maybe<&2, String>) -> List<&1, String & Value.Json>:
+  match since:
+    case None{}:
+      fields
+    case Some{at}:
+      List.append(&1, String & Value.Json, fields, [("since", Json.str(at))])
+
+# the run notice of a question that may say from when on: Read.announce, and
+# one more field, "since", when it does, so that a reader that ranks the run
+# takes no paragraph of a record before it
+def Read.dated(
+  names: List<&2, Name>,
+  question: String,
+  who: List<&2, String>,
+  depth: Maybe<&2, U32>,
+  since: Maybe<&2, String>
+) -> Value.Json:
+  Json.obj(Read.dated.fields(
+    Read.announce.fields(Read.notice.fields(question, Read.notice.names(names), who), depth), since))
 
 # --- the named read ---
 

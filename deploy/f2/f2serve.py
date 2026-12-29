@@ -44,6 +44,10 @@ in the units of the word nulls' score (WORDNULLS above 0). A question that
 names no author has no floor: there it cuts the weaker paragraphs beside a
 strong one, which an answer of several paragraphs needs.
 
+A question with a since (laws/FilterComesBeforeTheBudget.bend) has it in its
+notice, "since": "<ts>", and the budget is likewise filled only from
+paragraphs whose record's ts is not before it. That alone sets no floor.
+
 A run is ranked whatever room the device has. A shard's first reading takes
 memory in proportion to its length, and the GPU's tier gives up its states
 for it. When there is no room even so (the shard is longer than the card can
@@ -943,9 +947,10 @@ class Lot:
     def __init__(self, shards):
         self.paras = [(si, li + 1, n, x, y) for si, sh in enumerate(shards)
                       for li, (x, y, n) in enumerate(sh["spans"])]  # (shard index, label number, characters, start and end in the shard's text)
-        self.authors = []  # each paragraph's author, None for a shard known by its text alone
+        self.authors, self.times = [], []  # each paragraph's author and its record's ts, None for a shard known by its text alone
         for sh in shards:
             self.authors += sh.get("authors") or [None] * len(sh["spans"])
+            self.times += sh.get("times") or [None] * len(sh["spans"])
         self.counts = [counts_of(sh) for sh in shards]
         self.shard = f2pass.ints([p[0] for p in self.paras])
         self.words = None
@@ -1188,13 +1193,14 @@ class Run:
                         while len(SCORES) > SCORES_MAX:
                             SCORES.popitem(last=False)
 
-    def pick(self, q, budget, who=()):
+    def pick(self, q, budget, who=(), since=None):
         """shard key -> (label number, rank) pairs in label order, the
         paragraphs taken best first until the budget, but for a paragraph
         that repeats one taken before it, each with its place among those
         taken, from 1; with authors named in who, only paragraphs by one of
         them are taken, and of those only the ones whose attention score
-        reaches FLOOR"""
+        reaches FLOOR; with a since, only paragraphs of a record at or after
+        it"""
         lot, out = self.lot, {k: [] for k in self.keys}
         self.who, self.bm = who, bm25.scores(lot.counts, len(lot.paras), q)
         with META:
@@ -1216,6 +1222,8 @@ class Run:
         used, taken = 0.0, []
         for i in order:
             if who and (lot.authors[i] not in who or not reach[i]):
+                continue
+            if since and (lot.times[i] or "") < since:
                 continue
             si, label, chars, x, y = lot.paras[i]
             text = said(self.shards[si]["text"][y - chars:y])  # the line less its label
@@ -1271,9 +1279,10 @@ class Lacking(Exception):
     """the store holds some of a run's shards and not the others"""
 
 
-def notice(question, names, who=(), depth=None):
-    """rank the run's shards, for the authors in who when any are named, and
-    no deeper than depth tokens when the question says one (else BUDGET);
+def notice(question, names, who=(), depth=None, since=None):
+    """rank the run's shards, for the authors in who when any are named, from
+    the ts since on when there is one, and no deeper than depth tokens when
+    the question says one (else BUDGET);
     answers how many of the names the store holds, where the run found
     their states, and each held shard's read (told), in the names' order.
     Lacking when the store holds only some of them, as one does that was
@@ -1289,7 +1298,7 @@ def notice(question, names, who=(), depth=None):
     shards = [s for _, s in found]
     run = Run(shards)
     run.until = until
-    picks = run.pick(question, min(BUDGET, depth) if depth else BUDGET, who) if shards else {}
+    picks = run.pick(question, min(BUDGET, depth) if depth else BUDGET, who, since) if shards else {}
     with META:
         RUNS[question] = (picks, {nm: key_of(s) for nm, s in found})
         while len(RUNS) > 64:
@@ -1356,7 +1365,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/v1/episteme/run":
                 req, t = self.body(), time.time()
                 n, came, reads = notice(req["question"], req["shards"], frozenset(req.get("authors") or ()),
-                                        float(req["depth"]) if req.get("depth") else None)
+                                        float(req["depth"]) if req.get("depth") else None, req.get("since"))
                 why = {"words": "the reader's device had no room to read them",
                        "late": "reading them would have taken too long. Asking again later reads more of them"}
                 note = "; ".join("%d of the run's %d shards ranked by their words alone: %s" % (came[k], n, why[k]) for k in why if k in came)

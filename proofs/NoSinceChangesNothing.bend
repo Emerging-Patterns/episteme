@@ -8,5 +8,5 @@ def Laws.since_absent_arg(_u):
 def Laws.since_absent_shards(_ss):
   {==}
 
-def Laws.since_absent_excerpts(_xs):
+def Laws.since_absent_excerpts(_ts):
   {==}

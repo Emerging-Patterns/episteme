@@ -1,9 +1,11 @@
 # With no `--since` nothing changes: `Filter.since.arg(None)` is `Done{None}`,
-# `Filter.recent(None, ss)` is `ss` and `Filter.after(None, xs)` is `xs`.
+# `Filter.recent(None, ss)` is `ss`, and no record is left out for its time.
+# With no author named either, every label is taken as its reader named it
+# (laws/FilterComesBeforeTheBudget.bend, laws `unfiltered_as_named` and, of the
+# run notice, `no_since_as_before`).
 import Base
 import ../src/shard.bend as S
 import ../src/filter.bend as F
-import ../src/excerpt.bend as E
 
 # LAW: no --since reads as no since
 law since_absent_arg:
@@ -16,7 +18,7 @@ law since_absent_shards:
   for ss: List<&2, S.Shard>
   {F.Filter.recent(None{}, ss) == ss : List<&2, S.Shard>}
 
-# LAW: no since keeps every excerpt, in order
+# LAW: no since leaves out no record for its time
 law since_absent_excerpts:
-  for xs: List<&2, E.Ex>
-  {F.Filter.after(None{}, xs) == xs : List<&2, E.Ex>}
+  for ts: String
+  {F.Filter.timely(None{}, ts) == True{} : Bool}

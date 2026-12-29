@@ -7,9 +7,13 @@ told only the labels ranked within it (the fixture counts a depth in
 paragraphs). With "break" it answers every notice with 500, with "once" the
 first one, and from then on tells the reads, with a note; with "alone" it
 knows of no notice (404) and names p1 and p2 of a shard it is sent, without
-ranks. GET /asked says how many reads it was asked for, how many notices it
-had and the depth the last one said.
-usage: ranker.py <port> [tell | break | once | alone]"""
+ranks. With "days" it ranks the one shard of the DAYS records of
+tests/serve.sh, one paragraph each, record i of the i-th of January 2026 and
+by a when i is odd, else by b: the oldest first, of those by the notice's
+authors and at or after its since, within its depth; with "undated" it does
+so and does not know the since. GET /asked says how many reads it was asked
+for, how many notices it had and the depth and the since the last one said.
+usage: ranker.py <port> [tell | break | once | alone | days | undated]"""
 import json, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -19,12 +23,21 @@ TELL = HOW in ("tell", "once")
 ASKED = [0]  # how many reads were asked for
 NOTICES = [0]  # how many notices came
 DEPTH = [None]  # the depth the last notice said
+SINCE = [None]  # the since the last notice said
+DAYS = 12
 
 
 def answer(n, depth=None):
     """what the read of the shard numbered n holds, no deeper than depth"""
     got = [(label, rank) for label, rank in (("p1", 2 * n), ("p2", 2 * n - 1)) if depth is None or rank <= depth]
     return {"ids": [label for label, _ in got], "ranks": [rank for _, rank in got]}
+
+
+def days(depth, since, who):
+    """the read of the shard of the DAYS records"""
+    got = [i for i in range(1, DAYS + 1)
+           if "2026-01-%02dT00:00:00.000Z" % i >= (since or "") and (not who or "ba"[i % 2] in who)][:depth]
+    return {"ids": ["p%d" % i for i in got], "ranks": list(range(1, len(got) + 1))}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -40,16 +53,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/asked":
-            return self.send(200, {"reads": ASKED[0], "notices": NOTICES[0], "depth": DEPTH[0]})
+            return self.send(200, {"reads": ASKED[0], "notices": NOTICES[0], "depth": DEPTH[0], "since": SINCE[0]})
         self.send(200 if self.path == "/health" else 404, {"status": "ok"})
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
         if self.path == "/v1/episteme/run" and HOW != "alone":
-            DEPTH[0] = req.get("depth")
+            DEPTH[0], SINCE[0] = req.get("depth"), req.get("since")
             NOTICES[0] += 1
             if HOW == "break" or HOW == "once" and NOTICES[0] == 1:
                 return self.send(500, {"error": "no room"})
+            if HOW in ("days", "undated"):
+                got = days(DEPTH[0], SINCE[0] if HOW == "days" else None, req.get("authors"))
+                return self.send(200, {"ranked": True, "reads": [json.dumps(got)]})
             if TELL:
                 note = {"note": "one shard by its words"} if HOW == "once" else {}
                 return self.send(200, {"ranked": True, "reads": [json.dumps(answer(int(sh["n"]), DEPTH[0])) for sh in req["shards"]], **note})

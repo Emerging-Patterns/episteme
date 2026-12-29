@@ -355,20 +355,20 @@ def ranks(ps: List<&2, Named>) -> List<&2, U32>:
 law seen_ranked:
   for +late: List<&2, S.Shard.Label()>
   for +ps: List<&2, Named>
-  {Rd.Read.seen.go(labels(ps), ranks(ps), late) == (labels(early(ps, late)), ranks(early(ps, late)))
+  {Rd.Read.without.go(labels(ps), ranks(ps), late) == (labels(early(ps, late)), ranks(early(ps, late)))
     : List<&2, String> & List<&2, U32>}
 
 # LAW: and so of the labels of a reader that gave no ranks
 law seen_unranked:
   for +late: List<&2, S.Shard.Label()>
   for +ps: List<&2, Named>
-  {Rd.Read.seen.go(labels(ps), [], late) == (labels(early(ps, late)), []) : List<&2, String> & List<&2, U32>}
+  {Rd.Read.without.go(labels(ps), [], late) == (labels(early(ps, late)), []) : List<&2, String> & List<&2, U32>}
 
 # LAW: an example: a shard of two paragraphs when the run began has three
 # when it is read: p3, named first, is dropped, and p1 keeps its rank
 law seen_example:
   for u: Unit
-  {Rd.Read.seen([Rd.Read{1, "u", ["p1", "p3"], [2, 1], True{}, "", 0, 0, 0, 5}],
+  {Rd.Read.without([Rd.Read{1, "u", ["p1", "p3"], [2, 1], True{}, "", 0, 0, 0, 5}],
       Rd.Read.grown([S.Shard{1, [S.Item{D3.trio(), 1, 3}], ["chat:honcho"], 40, False{}}], [2n]))
     == [Rd.Read{1, "u", ["p1"], [2], True{}, "", 0, 0, 0, 5}] : List<&2, Rd.Read>}
 

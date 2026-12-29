@@ -22,6 +22,7 @@ import ./proofs/ExcerptsFitBudget.bend as PExcerptsFitBudget
 import ./proofs/ExcerptsRenderAsText.bend as PExcerptsRenderAsText
 import ./proofs/ExtendResumesPack.bend as PExtendResumesPack
 import ./proofs/FailedReadsListed.bend as PFailedReadsListed
+import ./proofs/FilterComesBeforeTheBudget.bend as PFilterComesBeforeTheBudget
 import ./proofs/FilterHitsChosenSources.bend as PFilterHitsChosenSources
 import ./proofs/FilterParseSplitsAndTrims.bend as PFilterParseSplitsAndTrims
 import ./proofs/FilterRefusesCoveredSelectors.bend as PFilterRefusesCoveredSelectors

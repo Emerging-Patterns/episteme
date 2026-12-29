@@ -36,6 +36,7 @@ import ./filter.bend as F
 import ./read.bend as Rd
 import ./score.bend as Sc
 import ./store.bend as St
+import ./answer.bend as An
 import ./ask.bend as A
 import ezsys@0.4.0.0/main.bend as Sys
 import ezjson@1.6.0.0/main.bend as Json
@@ -206,9 +207,9 @@ def Eval.told(row: Sc.Row) -> IO(Sc.Row):
         return Sc.Row{id, hit, gold, chars, unknown, failed, ms, pn, pm, cover, span}
 
 # a question's row from its run and its wall time, with a progress line
-def Eval.scored(id: String, gold: List<&2, E.Gold>, got: A.Got, ms: Nat) -> IO(Sc.Row):
+def Eval.scored(id: String, gold: List<&2, E.Gold>, got: An.Got, ms: Nat) -> IO(Sc.Row):
   match got:
-    case A.Got{xs, rs, _names, unknown, _all, _whole, _pages, _ends}:
+    case An.Got{xs, rs, _names, unknown, _all, _whole, _pages, _ends}:
       Eval.told(Sc.Score.row(id, gold, xs, rs, unknown, ms))
 
 # one question through ask's path, scored
@@ -218,7 +219,7 @@ def Eval.one(+cfg: St.Config, quest: Q) -> IO(Sc.Row):
       +sels = F.Filter.parse(filter)
       do IO<Sc.Row>:
         t0 : Nat <- IO.now()
-        got : A.Got <- A.Ask.gather("eval", cfg, sels, None{}, [], question)
+        got : An.Got <- A.Ask.gather("eval", cfg, sels, None{}, [], question)
         t1 : Nat <- IO.now()
         Eval.scored(id, gold, got, Nat.sub(t1, t0))
 
