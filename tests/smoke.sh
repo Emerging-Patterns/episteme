@@ -540,10 +540,8 @@ grep -q '^#1: The lamp is dim and low.$' "$work/out.txt" || fail "show from the 
 chmod 644 "$log/00000001.jsonl"
 
 # an id that is none is refused, and no shard is read for it
-for id in '' '#3'; do
-  rc=0; "$bin" show "$id" > "$work/out.txt" 2>&1 || rc=$?
-  [ "$rc" = 1 ] && [ "$(cat "$work/out.txt")" = "episteme: show needs an id" ] || fail "show '$id': exit $rc, $(cat "$work/out.txt")"
-done
+rc=0; "$bin" show '' > "$work/out.txt" 2>&1 || rc=$?
+[ "$rc" = 1 ] && [ "$(cat "$work/out.txt")" = "episteme: show needs an id" ] || fail "show '': exit $rc, $(cat "$work/out.txt")"
 
 mkdir "$EPISTEME_HOME/lock"
 rc=0; "$bin" ingest records "$work/in2.jsonl" > /dev/null 2>&1 || rc=$?
@@ -720,5 +718,15 @@ rm -rf "$ids"
 still "nothing noted"
 grep -v '"m5"' "$work/m2.jsonl" | "$bin" ingest records --complete - > /dev/null 2>&1
 [ "$(shown m5)" = "$(none m5)" ] || fail "an id that two sources gave up: $(shown m5)"
+# an id that ends as a paragraph's name does: the record with the whole id
+# wins, and when there is none the paragraph is shown
+{ say k5 chat:d 'One.\n\nTwo of k5.\n\nThree.'; say chat:d@k chat:d 'One.\n\nTwo of k.'; } > "$work/d1.jsonl"
+{ cat "$work/d1.jsonl"; say 'k5#2' chat:d 'The record k5#2.'; say 'chat:d@k#2' chat:d 'The record k#2.'; say '#3' chat:d 'The record #3.'; } > "$work/d2.jsonl"
+"$bin" ingest records "$work/d2.jsonl" > /dev/null
+[ "$(shown 'k5#2' 'k5#3' 'k5#2#1' 'k5#2#2' 'chat:d@k#2' 'chat:d@k#1' '#3' '#4' | grep -v '^##')" = "$(
+  printf '#1: The record k5#2.\n#3: Three.\n#1: The record k5#2.\nepisteme: no paragraph k5#2#2\nexit 1\n#1: The record k#2.\n#1: One.\n#1: The record #3.\n'
+  none '#4')" ] || fail "ids that end in a number: $(shown 'k5#2' 'k5#3' 'k5#2#1' 'k5#2#2' 'chat:d@k#2' 'chat:d@k#1' '#3' '#4')"
+"$bin" ingest records --complete "$work/d1.jsonl" > /dev/null
+[ "$(shown 'k5#2' 'chat:d@k#2' | grep -v '^##')" = "$(printf '#2: Two of k5.\n#2: Two of k.')" ] || fail "paragraphs once no record has the whole id: $(shown 'k5#2' 'chat:d@k#2')"
 
 echo "smoke: ok"
