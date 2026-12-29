@@ -287,6 +287,16 @@ pool "$one, $one" 60000
 "$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask of two readers with a note: $(cat "$work/err.txt")"
 [ "$(tail -n 1 "$work/out.txt")" = "one shard by its words" ] || fail "the footer holds the note of a reader whose reads it did not take: $(tail -n 5 "$work/out.txt")"
 
+# one that ranks the run and tells no reads is asked for them, and what it
+# says beside is heard all the same: its note, and its states
+pool "$one" 60000
+turn say
+"$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask of a reader that tells no reads and has a note: $(cat "$work/err.txt")"
+[ "$(tail -n 1 "$work/out.txt")" = "one shard by its words" ] || fail "the note of a reader that tells no reads is lost: $(tail -n 5 "$work/out.txt")"
+tail -n 1 "$tele" | grep -qF "\"states\":{\"ram\":$shards,\"read anew\":0}" \
+  || fail "the telemetry line lacks what a reader that tells no reads said: $(tail -n 1 "$tele" | head -c 400)"
+[ "$(count)" = "1 $shards" ] || fail "a reader that tells no reads had notices and reads: $(count)"
+
 # a reader that ranks no run and names more than the budget: nothing is
 # printed, and the answer says so and where it is
 turn alone
