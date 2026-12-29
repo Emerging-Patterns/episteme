@@ -1816,13 +1816,15 @@ def Store.light.of(set: Maybe<&2, K.Held>, dir: String, src: String) -> List<&2,
     case Some{K.Held{_covered, swap, frozen, tail}}:
       Store.light.go(frozen, tail, 1, dir, src, swap)
 
-# the lights of the source src in its directory when picked, else none
-def Store.light.if(picked: Bool, +dir: String, src: String) -> IO(List<&2, Light>):
+# the lights of the source in the directory name of dir when picked, else
+# none
+def Store.light.if(picked: Bool, dir: String, +name: String) -> IO(List<&2, Light>):
   match picked:
     case True{}:
+      +path = dir ++ "/" ++ name
       do IO<List<&2, Light>>:
-        set : Maybe<&2, K.Held> <- Store.set(dir)
-        return Store.light.of(set, dir, src)
+        set : Maybe<&2, K.Held> <- Store.set(path)
+        return Store.light.of(set, path, Maybe.default(&2, String, S.Shard.undir(name), ""))
     case False{}:
       IO.pure(List<&2, Light>, [])
 
@@ -1834,8 +1836,7 @@ def Store.light.dirs(names: List<&2, String>, +sels: List<&2, F.Sel>, +dir: Stri
       IO.pure(List<&2, Light>, [])
     case Con{+name, rest}:
       do IO<List<&2, Light>>:
-        ls : List<&2, Light> <- Store.light.if(F.Filter.reads(sels, name), dir ++ "/" ++ name,
-          Maybe.default(&2, String, S.Shard.undir(name), ""))
+        ls : List<&2, Light> <- Store.light.if(F.Filter.reads(sels, name), dir, name)
         more : List<&2, Light> <- Store.light.dirs(rest, sels, dir)
         return List.append(&2, Light, ls, more)
 
