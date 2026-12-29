@@ -325,38 +325,60 @@ def Store.put(+path: String, text: String) -> IO(Result<&2, &2, String, Unit>):
 def Store.busy() -> U32:
   75
 
-# nothing when ok, else refuse with exit 75 naming the lock, leaving it in
-# place for its holder
-def Store.taken(ok: Bool, path: String) -> IO(Unit):
-  match ok:
-    case True{}:
-      IO.pure(Unit, Unit{})
-    case False{}:
+# the end of a run that could not make the lock: refused with exit 75, the
+# lock named and left for its holder, when there is one; else what follows
+def Store.taken(why: Maybe<&2, String>, path: String, next: String -> IO(Unit)) -> IO(Unit):
+  match why:
+    case None{}:
       do IO<Unit>:
         IO.print_err("episteme: " ++ path ++ " exists: another ingest is running; if none is, remove it by hand")
         IO.exit(Store.busy())
+    case Some{why}:
+      next(why)
 
-# nothing when the lock was taken, else refuse with exit 75 naming the lock,
-# leaving it in place
-def Store.locked(
-  res: Result<&1, &1, U32 & String, U32 & (String & String)>,
-  +path: String
-) -> IO(Unit):
-  match res:
-    case Fail{_err}:
-      Store.taken(False{}, path)
-    case Done{(code, _out)}:
-      Store.taken(U32.is_eq(code, 0), path)
+# nothing when the lock was made; else whether another run has it is asked
+# of the directory itself (laws/OnlyWhatIsThereIsTaken.bend)
+def Store.locked(made: Result<&2, &2, String, Unit>, +path: String, next: String -> IO(Unit)) -> IO(Unit):
+  match made:
+    case Done{_u}:
+      IO.pure(Unit, Unit{})
+    case Fail{+why}:
+      do IO<Unit>:
+        there : Result<&1, &1, U32 & String, List<&2, String>> <- Sys.dir.list(path)
+        Store.taken(M.Missing.taken(there, why), path, next)
+
+# stop a run that has not taken the lock: unlike Store.die it removes none,
+# which would be another ingest's
+def Store.lock.none(why: String) -> IO(Unit):
+  IO.die(Unit, 1, "episteme: " ++ why)
+
+# make the lock at path, tried again while it could not be made and is not
+# there, as when its holder ended between the two looks; after the last try
+# stop with the reason
+def Store.lock.go(tries: Nat, +path: String, why: String) -> IO(Unit):
+  match tries:
+    case 0n:
+      Store.lock.none(why)
+    case 1n+more:
+      do IO<Unit>:
+        res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mkdir", ["--", path], "", 65536, 60000)
+        Store.locked(M.Missing.made(res), path, why => Store.lock.go(more, path, why))
+
+# make the lock at path in a directory that was made, or stop
+def Store.lock.in(home: Result<&2, &2, String, Unit>, path: String) -> IO(Unit):
+  match home:
+    case Done{_u}:
+      Store.lock.go(3n, path, "")
+    case Fail{why}:
+      Store.lock.none(why)
 
 # take the lock an ingest holds while it writes the log and the shards:
 # <home>/lock, made with mkdir without -p, so it fails when the lock exists
 def Store.lock() -> IO(Unit):
   do IO<Unit>:
     +home : String <- Store.home()
-    Store.mkdir(home)
-    +path : String = home ++ "/lock"
-    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mkdir", ["--", path], "", 65536, 60000)
-    Store.locked(res, path)
+    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mkdir", ["-p", home], "", 65536, 60000)
+    Store.lock.in(M.Missing.made(res), home ++ "/lock")
 
 # a field's value, or stop naming the field
 def Store.need(-A: Data, got: Maybe<&2, A>, field: String) -> IO(A):

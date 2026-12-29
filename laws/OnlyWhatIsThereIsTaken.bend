@@ -1,5 +1,5 @@
 # A directory that could not be made is taken for another run's only when
-# there is one.
+# there is one: a question's run directory, and the lock of an ingest.
 #
 # A question's run files lie in a directory of their own, `runs/<time>/`,
 # which `mkdir` without `-p` makes, so that of two runs in one instant only
@@ -14,11 +14,20 @@
 # there is one (`there_is_taken`), and else is that reason
 # (`not_there_is_not_taken`), with which `ask` tries no other name.
 #
+# An ingest takes the store's lock the same way, and with a full disk was
+# refused with "another ingest is running; if none is, remove it by hand" and
+# the exit code of a run to be tried again, 75, when there was no lock to
+# remove. That is now what it says when the lock is there; when it is not,
+# the ingest stops with the reason and exit code 1.
+#
 # Trusted, not proved: src/ask.bend's `Ask.claim` lists the directory only
-# after mkdir failed, and goes on to the next name only when it is taken.
+# after mkdir failed, and goes on to the next name only when it is taken;
+# src/store.bend's `Store.lock` does the same with the one name it has, and
+# tries it again before it stops, for the holder may just have ended.
 #
 # Why it is trusted: `tests/serve.sh` asks with a name that other runs have,
-# and with `runs` a file.
+# and with `runs` a file; `tests/smoke.sh` ingests while the lock exists and
+# where it can't be made.
 import Base
 import ../src/missing.bend as M
 

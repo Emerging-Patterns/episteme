@@ -9,7 +9,9 @@
 # lock exists: then the run refuses with exit 75 (`Store.busy`, EX_TEMPFAIL,
 # so a caller can tell it from a failure, which exits 1, and try again) and
 # `<home>/lock exists: another ingest is running; if none is, remove it by
-# hand` on stderr, and leaves the lock alone. It holds the lock to its end and removes it then, and
+# hand` on stderr, and leaves the lock alone. A lock that is not there and
+# can't be made, as on a full disk, stops the run with the reason and exit 1
+# (laws/OnlyWhatIsThereIsTaken.bend). It holds the lock to its end and removes it then, and
 # on a failure too: `Store.die` and `Store.exit`, which every failure of the
 # IO shell exits through, remove it in an ingest run and in no other run; a
 # process killed outright leaves it, to be removed by hand. Holding the lock,
