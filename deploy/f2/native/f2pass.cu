@@ -55,6 +55,7 @@
 #include <cstring>
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -615,67 +616,79 @@ __global__ void ptri_k(float *U, float *I, const float *beta, const float *cum, 
 /* a chunk's unit triangular system solved for its two right sides, a block
    a (head, chunk), a thread a column: what each token would write were the
    state empty (from its value times beta, written where the value was), and
-   its key as the state at the chunk's start is read by it (kc, from its key
-   times beta, decayed from the chunk's start) */
-__global__ void psolve_k(const float *U, const float *k, float *v, const float *beta, const float *cum, float *kc) {
+   its key as the state at the chunk's start is read by it (kq's first half
+   for the chunk, from its key times beta, decayed from the chunk's start).
+   Every step is written out, so that a column's numbers stay in registers:
+   in arrays, which lie in memory, the solve took eleven times as long. The
+   products are fused by name: left to the compiler, which of the first two
+   it fuses is its choice, and the last bits of a state with it */
+__global__ void psolve_k(const float *U, const float *k, float *v, const float *beta, const float *cum, float *kq) {
     size_t hc = blockIdx.x;
     int j = threadIdx.x;
     const float *u = U + hc * CH * CH;
     float a[CH], b[CH];
+#pragma unroll
     for (int t = 0; t < CH; t++) {
         size_t at = (hc * CH + t) * LD + j;
         float be = beta[hc * CH + t], x = v[at] * be, y = k[at] * be * expf(cum[hc * CH + t]);
+#pragma unroll
         for (int s = 0; s < t; s++) {
-            x -= u[t * CH + s] * a[s];
-            y -= u[t * CH + s] * b[s];
+            const float w = u[t * CH + s];
+            x = fmaf(-w, a[s], x);
+            y = fmaf(-w, b[s], y);
         }
         v[at] = a[t] = x;
-        kc[at] = b[t] = y;
+        kq[at + hc * CH * LD] = b[t] = y;
     }
 }
 
-/* queries decayed from their chunk's start and keys decayed to its end, where they lie: a thread a (head, token, channel) */
-__global__ void pdecay_k(float *q, float *k, const float *cum, size_t n) {
+/* queries decayed from their chunk's start (kq's second half for each
+   chunk) and keys decayed to its end, where they lie: a thread a (head,
+   token, channel) */
+__global__ void pdecay_k(const float *q, float *k, const float *cum, float *kq, size_t n) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     size_t ht = i / LD, hc = ht / CH;
-    q[i] *= expf(cum[ht]);
+    kq[i + (hc + 1) * CH * LD] = q[i] * expf(cum[ht]);
     k[i] *= expf(cum[hc * CH + CH - 1] - cum[ht]);
 }
 
-/* a chunk's step between its products: what its tokens write, less what
-   the state at the chunk's start already says of their keys (nv, where it
-   lies), and the state decayed over the chunk. A thread an entry of either */
-__global__ void pstep_k(float *nv, const float *said, float *S, const float *cum, int chunk, int TP) {
+/* a chunk's step between its products: what its tokens write (v, where it
+   lies), less what the state at the chunk's start already says of their keys
+   (say's first half), and the state decayed over the chunk. A thread an
+   entry of either */
+__global__ void pstep_k(float *v, const float *say, float *S, const float *cum, int chunk, int TP) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     const size_t a = (size_t)LH * CH * LD, b = (size_t)LH * LD * LD;
     if (i < a) {
         size_t h = i / (CH * LD), e = i % (CH * LD);
-        nv[(h * TP + (size_t)chunk * CH) * LD + e] -= said[i];
+        v[(h * TP + (size_t)chunk * CH) * LD + e] -= say[(h * TP + (size_t)chunk * CH) * 2 * LD + e];
     } else if (i < a + b) {
         i -= a;
         S[i] *= expf(cum[(i / (LD * LD)) * TP + (size_t)chunk * CH + CH - 1]);
     }
 }
 
-/* gate_k for a shard's own tokens: the delta rule's output lies a head after another */
-__global__ void pgate_k(const float *out, int TP, const bf16 *lin, const float *w, bf16 *y) {
+/* gate_k for a shard's own tokens: the delta rule's output lies a head after another, in say's second half for each chunk */
+__global__ void pgate_k(const float *say, int TP, const bf16 *lin, const float *w, bf16 *y) {
     __shared__ float sh[4];
     size_t r = blockIdx.x / LH;
     int hd = blockIdx.x % LH, j = threadIdx.x;
-    float o = out[((size_t)hd * TP + r) * LD + j];
+    float o = say[(((size_t)hd * TP + r) + (r / CH + (size_t)hd * TP / CH + 1) * CH) * LD + j];
     float ss = bsum(o * o, sh);
     float hs = rbf(o * rsqrtf(ss * (1.f / LD) + EPS));
     float z = bf2f(lin[r * LIN + LQKV + hd * LD + j]);
     y[r * (LH * LD) + hd * LD + j] = f2bf(rbf(w[j] * hs) * (z * sigm(z)));
 }
 
-/* a linear-attention layer's last CW inputs of its convolution (what follows the shard reads them): [6144][CW], zeros before the first token */
-__global__ void ptaps_k(const bf16 *lin, int T, bf16 *conv) {
+/* a linear-attention layer's last CW inputs of its convolution, [6144][CW]:
+   what the tokens after these n read. With fewer tokens than that the
+   earliest are the last of before's */
+__global__ void ptaps_k(const bf16 *lin, int n, const bf16 *before, bf16 *conv) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= LQKV * CW) return;
-    int c = i / CW, t = T - CW + i % CW;
-    conv[i] = t < 0 ? 0 : lin[(size_t)t * LIN + c];
+    int c = i / CW, t = n - CW + i % CW;
+    conv[i] = t < 0 ? before[c * CW + CW + t] : lin[(size_t)t * LIN + c];
 }
 
 /* the queries of a run of tokens as the product with the keys takes them: a
@@ -925,7 +938,7 @@ static const char *PNAMES[P_COUNT] = {"setup", "norm", "dense", "conv", "delta: 
 
 struct F2 {
     File file;
-    const bf16 *embed = nullptr;
+    std::unique_ptr<bf16[]> embed;  // [words][1024]
     Layer layer[LAYERS];
     // a tail pass's own weights, when a file of them was given (f2_tail_weights): each layer as the model's, but for
     // the projections that file holds. A shard is read (prefill) with the model's own, so a kept state is the same
@@ -1232,7 +1245,13 @@ static bool load(F2 *c, const char *path) {
     const File &f = c->file;
     Tensor e;
     if (!f.find("model.language_model.embed_tokens.weight", e) || e.dtype != "BF16") return fail("no embeddings", 0);
-    c->embed = (const bf16 *)e.data;
+    // the embeddings in memory of their own, read in one go: from the file's mapping a shard's rows came a page and a
+    // seek at a time whenever the system had dropped them, one to seven seconds a shard on a hard disk
+    const size_t bytes = e.count() * 2, lead = (uintptr_t)e.data % 4096;
+    c->embed.reset(new bf16[e.count()]);
+    madvise((void *)(e.data - lead), bytes + lead, MADV_WILLNEED);
+    memcpy(c->embed.get(), e.data, bytes);
+    madvise((void *)(e.data - lead), bytes + lead, MADV_DONTNEED);
     auto all = [](const std::string &n) { return std::make_pair(n, std::make_pair(0L, -1L)); };
     auto plus1 = [](float w) { return 1.f + w; };
     auto same = [](float w) { return w; };
@@ -1419,7 +1438,7 @@ static bool tail(F2 *c, int B, const F2State *st, int N, const int *ids, const i
                 fl[R * 32 + ((size_t)b * N + n) * 32 + j] = rbf(sinf(ang));
             }
     std::vector<bf16> emb((size_t)N * HID);
-    for (int n = 0; n < N; n++) memcpy(&emb[(size_t)n * HID], c->embed + (size_t)ids[n] * HID, HID * 2);
+    for (int n = 0; n < N; n++) memcpy(&emb[(size_t)n * HID], &c->embed[(size_t)ids[n] * HID], HID * 2);
     // the device's tables: ints, floats, and the states' pointers (and the steps of their rows)
     std::vector<int> ints;
     auto put = [&](const std::vector<int> &v) {
@@ -1667,51 +1686,56 @@ struct Held {
 };
 
 #define RUN 1024  // the tokens of a shard whose attention over the shard is worked out together
+#define STRETCH 4096  // the tokens of a shard the delta rule takes at once: whole chunks
 
 /* A shard's prompt run through the layers, the whole of it a layer at a
    time (the model's own forward takes it in runs of tokens with a cache
    between; what a token comes to is the same, since it sees only what is
-   before it). Its memory is the call's own and is given back at its end */
+   before it). The delta rule takes it STRETCH tokens at a time, from the
+   state and the convolution's inputs the tokens before left: its numbers are
+   48 kB a token, and held for the whole shard at once they were half of the
+   call's memory. That is the call's own and is given back at its end. The
+   dense products take the shard whole: how the library rounds one depends on
+   its rows, and so a state would on where the stretches end */
 static bool prefill(F2 *c, const F2Fill *f) {
-    const int T = f->tokens, TP = (T + CH - 1) / CH * CH, NC = TP / CH, each = NQ / NG;
+    const int T = f->tokens, each = NQ / NG, most = T < STRETCH ? (T + CH - 1) / CH * CH : STRETCH;
     if (T < 1) return fail("a shard of no tokens", T);
     cudaGetLastError();
     c->mark = now();
     Held m;
-    const size_t HT = (size_t)LH * TP;
+    const size_t HT = (size_t)LH * most;
     // the row's shape: the embeddings, the rotary angles of places 0.., each token's convolution inputs
     std::vector<bf16> emb((size_t)T * HID);
     std::vector<float> fl((size_t)T * 64);
-    std::vector<int> src((size_t)T * KS);
+    std::vector<int> src((size_t)most * KS);
     for (int t = 0; t < T; t++) {
-        memcpy(&emb[(size_t)t * HID], c->embed + (size_t)f->ids[t] * HID, HID * 2);
+        memcpy(&emb[(size_t)t * HID], &c->embed[(size_t)f->ids[t] * HID], HID * 2);
         for (int j = 0; j < 32; j++) {
             float ang = (float)t * c->invf[j];
             fl[(size_t)t * 32 + j] = rbf(cosf(ang));
             fl[((size_t)T + t) * 32 + j] = rbf(sinf(ang));
         }
-        for (int j = 0; j < KS; j++) src[(size_t)t * KS + j] = t + j;  // KS - 1 + (t - (KS - 1) + j): below KS - 1, before the shard
     }
-    bf16 *d_emb = (bf16 *)m.get(emb.size() * 2), *zeros = (bf16 *)m.get((size_t)LQKV * (KS - 1) * 2, true);
+    for (int i = 0; i < most * KS; i++) src[i] = i / KS + i % KS;  // KS - 1 + (t - (KS - 1) + j): below KS - 1, before the stretch
+    bf16 *d_emb = (bf16 *)m.get(emb.size() * 2), *before = (bf16 *)m.get((size_t)LQKV * CW * 2);
     float *d_cs = (float *)m.get(fl.size() * 4);
     int *d_src = (int *)m.get(src.size() * 4);
     const bf16 **tab = (const bf16 **)m.get(8);
     bf16 *h = (bf16 *)m.get((size_t)T * HID * 2), *x = (bf16 *)m.get((size_t)T * HID * 2), *o = (bf16 *)m.get((size_t)T * HID * 2),
-         *lin = (bf16 *)m.get((size_t)T * LIN * 2), *y = (bf16 *)m.get((size_t)T * 2048 * 2), *act = (bf16 *)m.get((size_t)T * MLP * 2);
+         *lin = (bf16 *)m.get((size_t)T * LIN * 2), *y = (bf16 *)m.get((size_t)T * 2048 * 2),
+         *act = (bf16 *)m.get((size_t)T * MLP * 2);
     float *q = (float *)m.get(HT * LD * 4, true), *k = (float *)m.get(HT * LD * 4, true), *v = (float *)m.get(HT * LD * 4, true),
-          *kc = (float *)m.get(HT * LD * 4), *out = (float *)m.get(HT * LD * 4), *nv = v /* a token's write, where its value was */,
-          *beta = (float *)m.get(HT * 4, true), *g = (float *)m.get(HT * 4, true), *cum = (float *)m.get(HT * 4),
-          *U = (float *)m.get(HT * CH * 4), *I = (float *)m.get(HT * CH * 4), *S = (float *)m.get((size_t)LH * LD * LD * 4),
-          *said = (float *)m.get((size_t)LH * CH * LD * 4);
+          *kq = (float *)m.get(HT * 2 * LD * 4), *say = (float *)m.get(HT * 2 * LD * 4), *beta = (float *)m.get(HT * 4), *g = (float *)m.get(HT * 4),
+          *cum = (float *)m.get(HT * 4), *U = (float *)m.get(HT * CH * 4), *I = (float *)m.get(HT * CH * 4);
     bf16 *Qp = (bf16 *)m.get((size_t)T * NQ * HD * 2), *Ko = (bf16 *)m.get((size_t)T * NG * HD * 2), *Qr = (bf16 *)m.get((size_t)each * RUN * HD * 2),
          *Lb = (bf16 *)m.get((size_t)each * RUN * T * 2), *Ya = (bf16 *)m.get((size_t)each * RUN * HD * 2);
-    if (!d_emb || !zeros || !d_cs || !d_src || !tab || !h || !x || !o || !lin || !y || !act || !q || !k || !v || !kc || !out || !beta || !g ||
-        !cum || !U || !I || !S || !said || !Qp || !Ko || !Qr || !Lb || !Ya)
+    if (!d_emb || !before || !d_cs || !d_src || !tab || !h || !x || !o || !lin || !y || !act || !q || !k || !v || !kq || !say || !beta || !g ||
+        !cum || !U || !I || !Qp || !Ko || !Qr || !Lb || !Ya)
         return fail("out of memory for a prefill", T);
     CU(cudaMemcpy(d_emb, emb.data(), emb.size() * 2, cudaMemcpyHostToDevice));
     CU(cudaMemcpy(d_cs, fl.data(), fl.size() * 4, cudaMemcpyHostToDevice));
     CU(cudaMemcpy(d_src, src.data(), src.size() * 4, cudaMemcpyHostToDevice));
-    CU(cudaMemcpy(tab, &zeros, 8, cudaMemcpyHostToDevice));
+    CU(cudaMemcpy(tab, &before, 8, cudaMemcpyHostToDevice));
     const float *d_sn = d_cs + (size_t)T * 32;
     const float one = 1, zero = 0, scaling = 0.0625f;
     const bf16 *add = nullptr;
@@ -1723,34 +1747,44 @@ static bool prefill(F2 *c, const F2Fill *f) {
         if (L.linear) {
             if (!dense(c, L.Win, LIN, HID, x, T, lin, false)) return false;
             lap(c, P_FDENSE);
-            ptaps_k<<<(LQKV * CW + 255) / 256, 256>>>(lin, T, (bf16 *)f->conv[li]);
-            conv_k<<<(size_t)T * LH, LD>>>(lin, 1, tab, KS - 1, L.convw, d_src, T, L.negA, L.dtb, nullptr, q, k, v, beta, g, TP, false);
-            lap(c, P_FREST);
-            // every chunk's own part: the decays, the two triangles, the system solved
-            pcum_k<<<(LH * NC + 255) / 256, 256>>>(g, cum, (size_t)LH * NC);
-            BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_T, CUBLAS_OP_N, CH, CH, LD, &one, k, LD, CH * LD, k, LD, CH * LD, &zero, U, CH, CH * CH, LH * NC));
-            BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_T, CUBLAS_OP_N, CH, CH, LD, &one, k, LD, CH * LD, q, LD, CH * LD, &zero, I, CH, CH * CH, LH * NC));
-            ptri_k<<<(HT * CH + 255) / 256, 256>>>(U, I, beta, cum, HT * CH);
-            psolve_k<<<LH * NC, LD>>>(U, k, v, beta, cum, kc);
-            pdecay_k<<<(HT * LD + 255) / 256, 256>>>(q, k, cum, HT * LD);
+            // the state and the convolution's inputs as they stand before the shard, then after each stretch of it
+            float *S = f->rec[li];
+            bf16 *conv = (bf16 *)f->conv[li];
             CU(cudaMemsetAsync(S, 0, (size_t)LH * LD * LD * 4));
-            // the chunks in turn, each from the state the one before left
-            for (int ch = 0; ch < NC; ch++) {
-                const size_t at = (size_t)ch * CH * LD;
-                BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_N, CUBLAS_OP_N, LD, CH, LD, &one, S, LD, LD * LD, kc + at, LD, (long long)TP * LD, &zero,
-                                             said, LD, CH * LD, LH));
-                BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_N, CUBLAS_OP_N, LD, CH, LD, &one, S, LD, LD * LD, q + at, LD, (long long)TP * LD, &zero,
-                                             out + at, LD, (long long)TP * LD, LH));
-                pstep_k<<<((size_t)LH * CH * LD + (size_t)LH * LD * LD + 255) / 256, 256>>>(nv, said, S, cum, ch, TP);
-                BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_N, CUBLAS_OP_N, LD, CH, CH, &one, nv + at, LD, (long long)TP * LD, I + (size_t)ch * CH * CH,
-                                             CH, (long long)NC * CH * CH, &one, out + at, LD, (long long)TP * LD, LH));
-                BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_N, CUBLAS_OP_T, LD, LD, CH, &one, nv + at, LD, (long long)TP * LD, k + at, LD,
-                                             (long long)TP * LD, &one, S, LD, LD * LD, LH));
+            CU(cudaMemsetAsync(before, 0, (size_t)LQKV * CW * 2));
+            for (int t0 = 0; t0 < T; t0 += STRETCH) {
+                const int n = T - t0 < STRETCH ? T - t0 : STRETCH, NC = (n + CH - 1) / CH, TP = NC * CH;
+                const bf16 *in = lin + (size_t)t0 * LIN;
+                CU(cudaMemsetAsync(beta, 0, (size_t)LH * TP * 4));  // the last chunk's places past the shard write nothing and decay nothing
+                CU(cudaMemsetAsync(g, 0, (size_t)LH * TP * 4));
+                conv_k<<<(size_t)n * LH, LD>>>(in, 1, tab, CW, L.convw, d_src, n, L.negA, L.dtb, nullptr, q, k, v, beta, g, TP, false);
+                ptaps_k<<<(LQKV * CW + 255) / 256, 256>>>(in, n, before, conv);
+                CU(cudaMemcpyAsync(before, conv, (size_t)LQKV * CW * 2, cudaMemcpyDeviceToDevice));
+                lap(c, P_FREST);
+                // every chunk's own part: the decays, the two triangles, the system solved
+                pcum_k<<<(LH * NC + 255) / 256, 256>>>(g, cum, (size_t)LH * NC);
+                BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_T, CUBLAS_OP_N, CH, CH, LD, &one, k, LD, CH * LD, k, LD, CH * LD, &zero, U, CH, CH * CH, LH * NC));
+                BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_T, CUBLAS_OP_N, CH, CH, LD, &one, k, LD, CH * LD, q, LD, CH * LD, &zero, I, CH, CH * CH, LH * NC));
+                ptri_k<<<((size_t)LH * TP * CH + 255) / 256, 256>>>(U, I, beta, cum, (size_t)LH * TP * CH);
+                psolve_k<<<LH * NC, LD>>>(U, k, v, beta, cum, kq);
+                pdecay_k<<<((size_t)LH * TP * LD + 255) / 256, 256>>>(q, k, cum, kq, (size_t)LH * TP * LD);
+                // the chunks in turn, each from the state the one before left: what it says to the chunk's keys and queries (kq
+                // to say), the state decayed, and what the tokens write added to it
+                for (int ch = 0; ch < NC; ch++) {
+                    const size_t at = (size_t)ch * CH * LD;
+                    BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_N, CUBLAS_OP_N, LD, 2 * CH, LD, &one, S, LD, LD * LD, kq + 2 * at, LD,
+                                                 (long long)TP * 2 * LD, &zero, say + 2 * at, LD, (long long)TP * 2 * LD, LH));
+                    pstep_k<<<((size_t)LH * CH * LD + (size_t)LH * LD * LD + 255) / 256, 256>>>(v, say, S, cum, ch, TP);
+                    BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_N, CUBLAS_OP_T, LD, LD, CH, &one, v + at, LD, (long long)TP * LD, k + at, LD,
+                                                 (long long)TP * LD, &one, S, LD, LD * LD, LH));
+                }
+                // and what a chunk's tokens up to a query's own write says to it, every chunk at once
+                BL(cublasSgemmStridedBatched(c->cb, CUBLAS_OP_N, CUBLAS_OP_N, LD, CH, CH, &one, v, LD, CH * LD, I, CH, CH * CH, &one, say + CH * LD, LD,
+                                             2 * CH * LD, LH * NC));
+                lap(c, P_FDELTA);
+                pgate_k<<<(size_t)n * LH, LD>>>(say, TP, in, L.gw, y + (size_t)t0 * LH * LD);
+                lap(c, P_FREST);
             }
-            CU(cudaMemcpyAsync(f->rec[li], S, (size_t)LH * LD * LD * 4, cudaMemcpyDeviceToDevice));
-            lap(c, P_FDELTA);
-            pgate_k<<<(size_t)T * LH, LD>>>(out, TP, lin, L.gw, y);
-            lap(c, P_FREST);
             if (!dense(c, L.Wout, HID, LH * LD, y, T, o, false)) return false;
             lap(c, P_FDENSE);
         } else if (li != TOP) {

@@ -13,7 +13,7 @@ typedef struct F2 F2;
 
 /* the meaning of the calls below and the layout of a packed state: a caller
    built for another number must not call */
-#define F2_ABI 12
+#define F2_ABI 13
 int f2_abi(void);
 
 /* When the device has no room for a call (f2_read, f2_stage, f2_take,

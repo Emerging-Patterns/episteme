@@ -138,7 +138,7 @@ of a state it hands to the GPU, and of one read from disk while it has
 room; it evicts those copies first.
 The GPU's tier gives way to the work beside it. What a call of the model
 needs on the device is its own and varies (the first reading of a long
-shard two gigabytes, a pass over long shards one and a half, of which
+shard over a gigabyte, a pass over long shards one and a half, of which
 f2pass keeps the buffers): when the device has no room for a call, f2pass
 first gives back what no call has in hand and tries again, and if there is
 still none the reader drops the GIVE_GB of the tier used least recently and

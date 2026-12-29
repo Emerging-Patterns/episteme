@@ -8,7 +8,7 @@ whole of it): a file's, the host's, the same. Its calls take plain ints,
 bytes and ctypes arrays, so this module needs no tensor library."""
 import array, ctypes, mmap, os
 
-ABI = 12  # what f2pass.h calls F2_ABI: the calls' meaning and a packed state's layout
+ABI = 13  # what f2pass.h calls F2_ABI: the calls' meaning and a packed state's layout
 
 
 class Head(ctypes.Structure):
