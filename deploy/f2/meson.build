@@ -1,8 +1,8 @@
-# The F2 reader's compiled part, which runs the model and holds, packs and
-# unpacks its states (native/f2pass.cu), built with the CUDA toolkit's
-# compiler and installed, with its ctypes bridge, as the Python package
-# f2pass. The reader's own modules (f2serve.py, model.py, ...)
-# are run from this directory and are not installed.
+# The F2 reader's compiled parts, built and installed as the Python package
+# f2pass: the one that runs the model and holds, packs and unpacks its states
+# (native/f2pass.cu, by the CUDA toolkit's compiler), with its ctypes bridge,
+# and the one that counts words (native/bm25.cpp). The reader's own modules
+# (f2serve.py, model.py, ...) are run from this directory and are not installed.
 #
 # The compiler is the nvcc meson finds on PATH (it reads no environment
 # variable for it) and must be of the toolkit whose cuBLAS is linked: put
@@ -11,7 +11,7 @@
 # refused by the device ("invalid device function").
 project('episteme-f2', 'cpp', 'cuda',
   version: '0.1.0',
-  default_options: ['buildtype=release', 'cuda_std=c++17'])
+  default_options: ['buildtype=release', 'cpp_std=c++17', 'cuda_std=c++17'])
 
 py = import('python').find_installation(pure: false)
 cuda = dependency('cuda', version: '>=12', modules: ['cublas'])
@@ -29,6 +29,12 @@ shared_module('f2pass', 'native/f2pass.cu',
   dependencies: cuda,
   install: true,
   install_rpath: libdir,
+  install_dir: into)
+
+# what BM25 counts and sums, which no device takes part in: loaded by bm25.py from beside the library
+shared_module('f2bm25', 'native/bm25.cpp',
+  name_prefix: 'lib',
+  install: true,
   install_dir: into)
 
 # the bridge is the package's __init__ (kept under another name here, so that

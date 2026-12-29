@@ -161,14 +161,9 @@ pass takes.
 
 What a question needs of its shards that does not depend on the question is
 kept from one question to the next: the shards as read from the store
-(SHARDS_MAX of them, each while its file stays as it was), each shard's words
-with the paragraphs that hold them (TERMS_MAX shards; BM25 visits only the
-paragraphs that hold a word of the question), and the paragraphs of the
-LOTS sets of shards asked about last, each set with the paragraphs of the
-words asked of it laid in arrays (WORDS_MB of them a set, those asked
-last): a word's share of BM25 is then one sum in f2pass, made with the
-interpreter's lock let go, so that the questions of a round sum theirs
-beside each other and not in turn.
+(SHARDS_MAX of them, each while its file stays as it was), each with what
+BM25 counts of it (bm25.py), and the paragraphs of the LOTS sets of shards
+asked about last.
 
 Host copies are plain pageable memory, never pinned (only the SLABS slabs
 of SLAB_MB a state passes through on its way to the GPU are, in f2pass).
@@ -203,7 +198,7 @@ memory is within MARGIN_GB of the limit, since what the process holds beyond
 the tier varies.
 
 env: EPISTEME_HOME, PORT (18112), WARM (1), BUDGET (32000), SHARD_BUDGET (120),
-CACHE_GB (7), GIVE_GB (1), RETRY_S (600), RAM_GB (24), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), TERMS_MAX (4096), WORDS_MB (64), SHARDS_MAX (2048), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
+CACHE_GB (7), GIVE_GB (1), RETRY_S (600), RAM_GB (24), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
 F2_STATES ($EPISTEME_HOME/f2/states), F2_SCORES ($EPISTEME_HOME/f2/scores.f2), F2_BOOK ($EPISTEME_HOME/f2/book.f2),
 F2_TAIL (none).
 
@@ -229,6 +224,7 @@ import f2pass
 import store
 import names
 import model
+import bm25
 
 PORT = int(os.environ.get("PORT", "18112"))
 BUDGET = float(os.environ.get("BUDGET", "32000"))
@@ -246,8 +242,6 @@ NULL = float(os.environ.get("NULL", "1.6"))
 # multiply the kept word-null vector at score time (wn files already hold
 # NULL). 1.0 leaves them as written; other values retune without remaking wn.
 NULL_SCALE = float(os.environ.get("NULL_SCALE", "1.0"))
-TERMS_MAX = int(os.environ.get("TERMS_MAX", "4096"))
-WORDS_BYTES = float(os.environ.get("WORDS_MB", "64")) * 1048576
 GIVE_BYTES = float(os.environ.get("GIVE_GB", "1")) * 1e9
 RETRY = float(os.environ.get("RETRY_S", "600"))
 BATCH = int(os.environ.get("BATCH", "8"))
@@ -265,7 +259,7 @@ SCORES_PATH = os.environ.get("F2_SCORES") or store.HOME + "/f2/scores.f2"
 WARM = int(os.environ.get("WARM", "1"))
 CHARS_PER_TOKEN = 2.55
 GPU = threading.Lock()  # the model, the state tiers, ASKING and STAGED: held for one pass at a time
-META = threading.RLock()  # TERMS, LOTS, SCORES, RUNS and the store
+META = threading.RLock()  # LOTS, SCORES, RUNS and the store
 WANT = [0]  # runs waiting for or holding the GPU lock
 BUSY = [0]  # runs being scored
 PENDING_WN = []  # (k, state, na) waiting for a batched word-null remake under the GPU lock
@@ -340,20 +334,6 @@ def tight():
     return resident() > HIGH - MARGIN
 
 
-def stem(w):
-    for suf in ("ing", "edly", "ed", "es", "s", "ly"):
-        if len(w) > len(suf) + 3 and w.endswith(suf):
-            return w[: -len(suf)]
-    return w
-
-
-STEMS = {}  # word -> stem(word): a run's paragraphs hold millions of words, few distinct
-
-
-def words(s):
-    return [STEMS.get(w) or STEMS.setdefault(w, stem(w)) for w in re.findall(r"[a-z0-9]+", s.lower())]
-
-
 def said(text):
     """a paragraph's words as written, lowercase, in order"""
     return re.findall(r"[a-z0-9]+", text.lower())
@@ -380,6 +360,11 @@ key = names.key
 def key_of(sh):
     """a shard's key, worked out once for a shard the store keeps read"""
     return sh.get("key") or sh.setdefault("key", key(sh["text"]))
+
+
+def counts_of(sh):
+    """what BM25 counts of a shard (bm25.count), worked out once for a shard the store keeps read"""
+    return sh.get("counts") or sh.setdefault("counts", bm25.count(sh))
 
 
 def roots(sh):
@@ -719,31 +704,6 @@ def scored(states, qs):
         return scored(states[:half], qs) + scored(states[half:], qs)
 
 
-TERMS = collections.OrderedDict()  # shard key -> its words' paragraphs and its paragraphs' lengths
-
-
-def terms(k, sh):
-    """a shard's words: for each word (stemmed) the paragraphs that hold it,
-    as (paragraph, from 0; how many times) pairs in paragraph order, and each
-    paragraph's length in words. Kept for the TERMS_MAX shards used last: a
-    question re-reads the shards the last one did"""
-    with META:
-        if k in TERMS:
-            TERMS.move_to_end(k)
-            return TERMS[k]
-    held, lengths = {}, []
-    for i, (x, y, _) in enumerate(sh["spans"]):
-        counts = collections.Counter(words(sh["text"][x:y]))
-        lengths.append(sum(counts.values()))
-        for w, c in counts.items():
-            held.setdefault(w, []).append((i, c))
-    with META:
-        TERMS[k] = (held, lengths)
-        while len(TERMS) > TERMS_MAX:
-            TERMS.popitem(last=False)
-    return held, lengths
-
-
 SCORES = collections.OrderedDict()  # (shard key, question, whether the run had other shards) -> its paragraphs' attention scores
 CHANGED = [False]  # whether SCORES holds a score its file lacks
 KEEPING = threading.Lock()  # one writer of the scores' file at a time
@@ -900,56 +860,19 @@ MAKING = threading.Lock()  # one Lot made at a time
 
 class Lot:
     """what some shards give every question asked of them: their paragraphs
-    in order and what BM25 counts over them. A source is asked about again
+    in order and what BM25 counts of them. A source is asked about again
     and again, by several questions at once, and none of this depends on the
     question"""
 
-    def __init__(self, shards, keys):
-        self.paras = []  # (shard index, label number, characters, start and end in the shard's text)
+    def __init__(self, shards):
+        self.paras = [(si, li + 1, n, x, y) for si, sh in enumerate(shards)
+                      for li, (x, y, n) in enumerate(sh["spans"])]  # (shard index, label number, characters, start and end in the shard's text)
         self.authors = []  # each paragraph's author, None for a shard known by its text alone
-        self.first, self.held, self.dl = [], [], []  # each shard's first paragraph, its words (terms); each paragraph's length in words
-        for si, (k, sh) in enumerate(zip(keys, shards)):
-            self.first.append(len(self.paras))
-            for li, (x, y, n) in enumerate(sh["spans"]):
-                self.paras.append((si, li + 1, n, x, y))
+        for sh in shards:
             self.authors += sh.get("authors") or [None] * len(sh["spans"])
-            held, lengths = terms(k, sh)
-            self.held.append(held)
-            self.dl += lengths
-        self.avg = sum(self.dl) / max(len(self.dl), 1)
+        self.counts = [counts_of(sh) for sh in shards]
         self.shard = f2pass.ints([p[0] for p in self.paras])
         self.words = None
-        self.post, self.post_b = collections.OrderedDict(), 0  # word -> its paragraphs here (posted), and their bytes
-
-    def posted(self, w):
-        """the paragraphs of these shards that hold the word w, as BM25
-        sums them (f2pass.words): their places, how often each holds it,
-        and what its count is taken over there (the count plus 1.2 times
-        0.25 + 0.75 of the paragraph's length over the mean), as arrays of
-        ints, ints and doubles; None for a word none holds. Kept for the
-        words asked last, up to WORDS_BYTES: the words most paragraphs hold
-        are the ones most questions say"""
-        with META:
-            got = self.post.get(w)
-            if got is not None:
-                self.post.move_to_end(w)
-                return got
-        at, tf, under = array.array("i"), array.array("i"), array.array("d")
-        for first, held in zip(self.first, self.held):
-            for i, c in held.get(w, ()):
-                at.append(first + i)
-                tf.append(c)
-                under.append(c + 1.2 * (0.25 + 0.75 * self.dl[first + i] / self.avg))
-        if not at:
-            return None
-        got = (at, tf, under)
-        with META:
-            if w not in self.post:
-                self.post[w] = got
-                self.post_b += 16 * len(at)
-                while self.post_b > WORDS_BYTES and len(self.post) > 1:
-                    self.post_b -= 16 * len(self.post.popitem(last=False)[1][0])
-        return got
 
 
 class Run:
@@ -964,13 +887,13 @@ class Run:
         self.came = collections.Counter()
         self.keys = [key_of(s) for s in shards]
         if len(shards) < 2:  # a shard read alone: made as it is asked, and no set of shards gives up its place for it
-            self.lot = Lot(shards, self.keys)
+            self.lot = Lot(shards)
             return
         with MAKING:  # questions asked at once of one source make its Lot once
             with META:
                 self.lot = LOTS.get(tuple(self.keys))
             if self.lot is None:
-                self.lot = Lot(shards, self.keys)
+                self.lot = Lot(shards)
             with META:
                 LOTS[tuple(self.keys)] = self.lot
                 LOTS.move_to_end(tuple(self.keys))
@@ -988,19 +911,6 @@ class Run:
             step = max(1, len(self.shards) // 8)
             self.lot.words = [w.lower() for sh in self.shards[::step][:8] for w in re.findall(r"[A-Za-z]{4,}", sh["text"])]
         return self.lot.words
-
-    def bm25(self, q):
-        """per paragraph (doubles, as f2pass.fuse reads them). Only the
-        paragraphs that hold a word of the question are visited, through
-        the lot's arrays of them, a word's share summed by f2pass"""
-        lot = self.lot
-        N, out = len(lot.paras), f2pass.zeros(len(lot.paras))
-        for w in words(q):  # in the question's order, a word it says twice counted twice
-            post = lot.posted(w)
-            if post is not None:
-                df = len(post[0])
-                f2pass.words(post, math.log(1 + (N - df + 0.5) / (df + 0.5)), out)
-        return out
 
     def attention(self, q):
         """per paragraph, in shard order. A shard whose scores for q are
@@ -1157,7 +1067,7 @@ class Run:
         # mean and deviation; plus NEIGHBOUR times the better of its two neighbours' in its shard (a paragraph next to
         # a strong one is likelier to bear on the question than one that stands alone); plus SHARD times the best in
         # its shard (a shard that holds a strong paragraph is likelier to hold others that bear on it)
-        bm = self.bm25(q)
+        bm = bm25.scores(lot.counts, len(lot.paras), q)
         order = f2pass.fuse(bm, att, lot.shard, WEIGHT, NEIGHBOUR, SHARD)
         # of a shard without attention scores, the paragraphs that hold a word of the question
         reach = [x >= FLOOR if self.got[lot.paras[i][0]] is not None else bm[i] > 0 for i, x in enumerate(att)] if who else None

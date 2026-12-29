@@ -57,7 +57,7 @@ def read(path):
     return render(d.get("shard", d), path)  # tail.json wraps the open shard
 
 
-KEPT = int(os.environ.get("SHARDS_MAX", "2048"))
+KEPT = int(os.environ.get("SHARDS_MAX", "4096"))
 
 
 class Store:

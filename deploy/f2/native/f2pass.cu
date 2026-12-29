@@ -2742,12 +2742,7 @@ int f2_raw(F2 *c, int T, const int *ids, void *k7, void *v7, void *k11) {
     return again(c, raw);
 }
 
-// ---------------------------------------------------------------- a run's paragraphs: their word scores, and their order
-
-void f2_words(int n, const int *at, const int *tf, const double *under, double idf, double *out) {
-    for (int j = 0; j < n; j++) out[at[j]] += idf * tf[j] * 2.2 / under[j];
-}
-
+// ---------------------------------------------------------------- a run's paragraphs: their scores, and their order
 
 void f2_less(int n, const float *row, const float *null, const float *root, float *out) {
     for (int i = 0; i < n; i++) {
