@@ -1,6 +1,7 @@
 # `episteme show <id>` prints the record of the log's last batch that has the
-# id, or says there is none when that one is a removal, for an id that names
-# no source too, and reads one line of the log for it, not the log.
+# id, for an id that names no source too, and reads one line of the log for
+# it, not the log. When that one is a removal, another source may hold the id
+# still (laws/ShowFindsWhatASourceHolds.bend).
 #
 # An id that does not name its source (laws/ShowReadsOneSource.bend) says
 # nothing of where its records are. An ingest notes it: for every line of a

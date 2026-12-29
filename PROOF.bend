@@ -92,6 +92,7 @@ import ./proofs/ShardSourcesSorted.bend as PShardSourcesSorted
 import ./proofs/ShardsGiveBackRecords.bend as PShardsGiveBackRecords
 import ./proofs/ShowFindsAnyId.bend as PShowFindsAnyId
 import ./proofs/ShowFindsRecordAndParagraphs.bend as PShowFindsRecordAndParagraphs
+import ./proofs/ShowFindsWhatASourceHolds.bend as PShowFindsWhatASourceHolds
 import ./proofs/ShowReadsOneSource.bend as PShowReadsOneSource
 import ./proofs/ShowReadsRunFiles.bend as PShowReadsRunFiles
 import ./proofs/ShowRunsCommandOutput.bend as PShowRunsCommandOutput

@@ -95,7 +95,9 @@
 # `Store.find(id)` reads `ids/noted` and then the id's shelf, and the log's
 # batches as `Ids.asks` lists them, the last first (laws/ShowFindsAnyId.bend): a
 # line at its byte with `File.read_at`, or a batch line by line, of which
-# only a line that opens as a record of the id does is parsed. `Store.known`
+# only a line that opens as a record of the id does is parsed. When what it
+# finds is a removal it goes through the same batches line by line for all the
+# records with the id (laws/ShowFindsWhatASourceHolds.bend). `Store.known`
 # reads `ids/noted` and then each shelf that one of an input's ids is on, one
 # in memory at a time, and `Store.lasts` reads the batches `Ids.lines` lists
 # for each id, the same way (laws/InputIsComparedByNotes.bend). Notes of more
@@ -125,6 +127,7 @@ import ./shard.bend as S
 import ./para.bend as P
 import ./filter.bend as F
 import ./packed.bend as K
+import ./live.bend as L
 import ./utf8.bend as U
 import ./ids.bend as I
 import ezsys@0.4.0.0/main.bend as Sys
@@ -1177,19 +1180,58 @@ def Store.last(asks: List<&2, I.Asked>, +id: String) -> IO(Maybe<&2, R.Record>):
         got : Maybe<&2, R.Record> <- Store.asked(ask, id, num)
         Store.asked.or(got, _u => Store.last(rest, id))
 
-# the current record with the id by what its notes tell
+# the records with the id among a batch's lines from an open file on, the last
+# first, one line in memory at a time, lead what a line with the id opens with
+def Store.versions.go(
+  fuel: Nat,
+  file: File,
+  +id: String,
+  +lead: String,
+  +kept: List<&2, R.Record>
+) -> IO(List<&2, R.Record>):
+  match fuel:
+    case 0n:
+      Store.die(List<&2, R.Record>, "a log batch has too many lines")
+    case 1n+more:
+      do IO<List<&2, R.Record>>:
+        pair : File & Result<&1, &1, U32 & String, String> <- File.read_line(file, 4294967295)
+        Store.line(List<&2, R.Record>, pair, kept,
+          open => line => Store.versions.go(more, open, id, lead, I.Ids.more(id, I.Ids.of_line(line, lead), kept)))
+
+# all the records with the id in the batches asked, removals too, in log
+# order: each batch is read whole
+def Store.versions(asks: List<&2, I.Asked>, +id: String) -> IO(List<&2, R.Record>):
+  match asks:
+    case Nil{}:
+      IO.pure(List<&2, R.Record>, [])
+    case Con{I.Asked{num, _ask}, rest}:
+      do IO<List<&2, R.Record>>:
+        file : File <- Store.batch.open(num)
+        recs : List<&2, R.Record> <- Store.versions.go(Store.line.fuel(), file, id, I.Ids.lead(id), [])
+        more : List<&2, R.Record> <- Store.versions(rest, id)
+        return List.append(&2, R.Record, more, List.reverse(&2, R.Record, recs))
+
+# what the last record found with the id says is current, else, when it is a
+# removal, the record another source holds still, if any
+def Store.find.held(+got: Maybe<&2, R.Record>, +asks: List<&2, I.Asked>, +id: String) -> IO(Maybe<&2, R.Record>):
+  Store.asked.or(I.Ids.now(got), _u => do IO<Maybe<&2, R.Record>>:
+    recs : List<&2, R.Record> <- Store.versions(I.Ids.again(got, asks), id)
+    return L.Live.anywhere(recs))
+
+# the record with the id by what its notes tell
 def Store.find.on(known: I.Known, +id: String) -> IO(Maybe<&2, R.Record>):
   match known:
     case I.Known{+covered, notes}:
       do IO<Maybe<&2, R.Record>>:
         left : U32 <- Store.left(covered)
-        got : Maybe<&2, R.Record> <- Store.last(I.Ids.asks(U32.to_nat(U32.add(covered, left)), covered,
-          I.Ids.places(I.Ids.key(id), notes)), id)
-        return I.Ids.now(got)
+        +asks : List<&2, I.Asked> = I.Ids.asks(U32.to_nat(U32.add(covered, left)), covered,
+          I.Ids.places(I.Ids.key(id), notes))
+        got : Maybe<&2, R.Record> <- Store.last(asks, id)
+        Store.find.held(got, asks, id)
 
-# the log's current record with the id, or none when it has none or the last
-# one is a removal. `ids/noted` is read before the shelf: notes put on the
-# shelf since are there twice, and none is missed
+# the last record with the id that a source holds still, or none. `ids/noted`
+# is read before the shelf: notes put on the shelf since are there twice, and
+# none is missed
 def Store.find(+id: String) -> IO(Maybe<&2, R.Record>):
   do IO<Maybe<&2, R.Record>>:
     ix : I.Index <- Store.ids.index()

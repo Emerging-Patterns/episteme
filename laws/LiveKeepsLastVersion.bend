@@ -11,15 +11,17 @@
 # (`live_last`). Taking the current records first changes nothing that comes
 # after (`live_append`), and records none of which shares an id with an
 # earlier record leave the earlier ones' current records as they were and
-# follow them (`live_fresh`). `Live.find(id, xs)`, which `episteme
-# show` runs over the log in one pass, is the first record with the id among
+# follow them (`live_fresh`). `Live.find(id, xs)`, what one pass over a
+# source's records finds, is the first record with the id among
 # `Live.of(xs)`, of which there is at most one: none when no record has the id
 # or its last is a removal (`find_live`). A source whose records each have an
 # id no earlier record of it has, and none of which is a removal, has every
 # record current: for it `Live.of` is the identity.
 #
 # This file says which version of an id counts, in one list of records: a
-# batch's own, or the log's for `show`. It does not say where a source's
+# batch's own, or a source's in the log. Two sources may have one id, each its
+# own versions of it (laws/ShowFindsWhatASourceHolds.bend). Nor does it say
+# where a source's
 # shards keep a changed record: that is at the place of its earlier version,
 # not last as in `Live.of` (laws/ChangedRecordKeepsItsPlace.bend).
 import Base

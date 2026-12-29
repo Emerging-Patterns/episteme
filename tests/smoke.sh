@@ -533,12 +533,10 @@ for ts in '29/12/2026 07:01:02.123Z' '2026-12-29 07:01:02.123Z' '2026-12-29T7:01
   [ "$(batches)" = "$n" ] || fail "the time $ts appended a batch"
 done
 # show reads only the shards of the source an id names: with a log batch
-# unreadable it still finds a record, and still says a removed one is gone
+# unreadable it still finds a record
 chmod 000 "$log/00000001.jsonl"
 "$bin" show 'note:x@one' > "$work/out.txt" || fail "show from the source's shards failed"
 grep -q '^#1: The lamp is dim and low.$' "$work/out.txt" || fail "show from the shards: $(cat "$work/out.txt")"
-rc=0; "$bin" show 'note:x@two' > /dev/null 2>&1 || rc=$?
-[ "$rc" = 1 ] || fail "show from the shards of a removed record exited $rc, not 1"
 chmod 644 "$log/00000001.jsonl"
 
 # an id that is none is refused, and no shard is read for it
@@ -696,5 +694,31 @@ cp -r "$ids" "$work/ids.last"
 "$bin" ingest --reshard > /dev/null 2>&1
 said "notes written again"
 [ "$(cat "$ids"/[0-9]* "$ids/noted" | grep ' .* ' | sort)" = "$(cat "$work/ids.last"/* | grep ' .* ' | sort)" ] || fail "a reshard gave other notes"
+# an id that the source which had it last gave up is another's still, by the
+# notes, a batch not noted yet and none, and for an id that names that source;
+# when none holds it there is none
+{ say m5 chat:b 'The fifth moved.'; say m2 chat:b 'The second of b.'; say chat:b@n chat:b 'Of b.'; } > "$work/m11.jsonl"
+"$bin" ingest records "$work/m11.jsonl" > /dev/null
+rm -rf "$work/before"; cp -r "$EPISTEME_HOME/shards" "$work/before"
+say chat:b@n chat:c 'Of c.' | "$bin" ingest records - > /dev/null
+of_b() { [ "$(shown chat:b@n | tail -n 1)" = '#1: Of b.' ] || fail "an id in the source it names and a later one, $1: $(shown chat:b@n)"; }
+of_b packed
+rm -rf "$EPISTEME_HOME/shards"; cp -r "$work/before" "$EPISTEME_HOME/shards"
+of_b waiting
+"$bin" ingest 2> /dev/null
+cp -r "$ids" "$work/ids.held"
+"$bin" ingest records --complete "$work/m4.jsonl" > "$work/recs.txt"
+[ "$(cat "$work/recs.txt")" = "chat:b: 3 records" ] || fail "three records removed gave: $(cat "$work/recs.txt")"
+still() {
+  [ "$(shown m5 m2 chat:b@n | grep -v '^###')" = "$(printf '## chat:a\n#1: The fifth.\n## chat:a\n#1: The changed.\n## chat:c\n#1: Of c.')" ] \
+    || fail "ids another source holds still, $1: $(shown m5 m2 chat:b@n)"
+}
+still "by the notes"
+rm -rf "$ids"; cp -r "$work/ids.held" "$ids"
+still "a batch not noted"
+rm -rf "$ids"
+still "nothing noted"
+grep -v '"m5"' "$work/m2.jsonl" | "$bin" ingest records --complete - > /dev/null 2>&1
+[ "$(shown m5)" = "$(none m5)" ] || fail "an id that two sources gave up: $(shown m5)"
 
 echo "smoke: ok"
