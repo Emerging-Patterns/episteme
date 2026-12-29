@@ -236,6 +236,14 @@ def Record.wide(+code: U32) -> Nat:
     Bool.pick(Nat, U32.is_lt(code, 2048), 2n,
       Bool.pick(Nat, U32.is_lt(code, 65536), 3n, 4n)))
 
+# the octets of a text in UTF-8
+def Record.octets(str: String) -> Nat:
+  match str:
+    case SNil{}:
+      0n
+    case SCon{chr, rest}:
+      Nat.add(Record.wide(Char.to_u32(chr)), Record.octets(rest))
+
 # the octets a code point of a source has in its directory's name, where %
 # / and . are escaped with three (Shard.dir)
 def Record.dir.ch(+code: U32) -> Nat:

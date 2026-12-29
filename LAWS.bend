@@ -119,6 +119,7 @@ import ./laws/ReplyReadsRanks.bend as ReplyReadsRanks
 import ./laws/QuestionsRunWhileIngestWrites.bend as QuestionsRunWhileIngestWrites
 import ./laws/RankedReadNamesShard.bend as RankedReadNamesShard
 import ./laws/RequestAdmitsOnlyLabels.bend as RequestAdmitsOnlyLabels
+import ./laws/RunFilesHoldEverySource.bend as RunFilesHoldEverySource
 import ./laws/RunNoticeNamesShards.bend as RunNoticeNamesShards
 import ./laws/ResolveCountsUnknownLabels.bend as ResolveCountsUnknownLabels
 import ./laws/ResolveKeepsNamedParagraphs.bend as ResolveKeepsNamedParagraphs

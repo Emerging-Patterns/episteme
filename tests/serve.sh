@@ -143,6 +143,25 @@ out=$(call show "{\"id\": \"runs/$name/nope.md\"}")
 out=$(call show '{"id": "runs/../config.json"}')
 [ "$out" = "True	no record runs/../config.json" ] || fail "show of a path out of the run files: $out"
 
+# sources whose names give one run file, that of the index or of a page, or
+# a name too long for a file: INDEX.md names for each a file that holds it
+odd="note:a/b note:a_b INDEX page-2 $(printf 'x%.0s' $(seq 254)) $(printf 'x%.0s' $(seq 253))y"
+n=0
+for src in $odd; do
+  n=$((n + 1))
+  printf '{"id":"odd@%s","ts":"2026-01-01T00:00:00.000Z","source":"%s","text":"The first of number %s.\\n\\nThe other of it."}\n' "$n" "$src" "$n"
+done > "$work/odd.jsonl"
+"$bin" ingest records "$work/odd.jsonl" > /dev/null
+"$bin" ask --filter "$(echo "$odd" | tr ' ' ,)" "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask of odd sources: $(cat "$work/err.txt")"
+run=$(sed -n 's/^.*[Aa]ll of it is in \(.*\)\/ (one file per source.*$/\1/p' "$work/out.txt")
+grep -v ' next-best ' "$run/INDEX.md" > "$work/index.txt"
+n=0
+while read -r file src _; do
+  n=$((n + 1))
+  [ "$(grep -A 1 "^### odd@[0-9]* | $src | " "$run/$file" | grep -c 'The first of number')" = 1 ] || fail "$file does not hold the source $src: $(ls "$run"; cat "$run/$file")"
+done < "$work/index.txt"
+[ "$n" = 6 ] || fail "INDEX.md lists $n sources, not 6: $(cat "$run/INDEX.md")"
+
 out=$(call ask '{"question": "what", "filter": "book:tiny/"}')
 case "$out" in "False	## book:tiny/tiny-book
 ### "*"seven gulls"*" all of it is in "*"INDEX.md lists them)"*"episteme show runs/"*" next-best "*"book:tiny_tiny-book.md book:tiny/tiny-book "*) ;; *) fail "the tool's ask of the ranking reader: $out" ;; esac
