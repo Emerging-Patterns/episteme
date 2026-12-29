@@ -262,15 +262,6 @@ def Filter.who.pieces(ps: List<&2, String>) -> List<&2, String>:
     case Con{p, more}:
       Filter.who.piece(String.trim(p), Filter.who.pieces(more))
 
-# the authors an --author value names: split at commas, pieces trimmed,
-# empty pieces dropped; none without the value
-def Filter.who(arg: Maybe<&2, String>) -> List<&2, String>:
-  match arg:
-    case None{}:
-      []
-    case Some{text}:
-      Filter.who.pieces(String.split(text, ','))
-
 # True when the author is one of who
 def Filter.named(who: List<&2, String>, +author: String) -> Bool:
   match who:
@@ -278,6 +269,26 @@ def Filter.named(who: List<&2, String>, +author: String) -> Bool:
       False{}
     case Con{name, rest}:
       List.any.if(_u => Filter.named(rest, author), String.eq(author, name))
+
+# the pieces' names, and behind them the whole value unless it is one of
+# them: a name may hold a comma. None when there are no pieces
+def Filter.who.whole(+names: List<&2, String>, +whole: String) -> List<&2, String>:
+  match names:
+    case Nil{}:
+      []
+    case Con{+name, +rest}:
+      Bool.pick(List<&2, String>, Filter.named(name <> rest, whole), name <> rest,
+        List.append(&2, String, name <> rest, [whole]))
+
+# the authors an --author value names: split at commas, pieces trimmed,
+# empty pieces dropped, and the whole of a value that holds a comma, for it
+# may be one name; none without the value
+def Filter.who(arg: Maybe<&2, String>) -> List<&2, String>:
+  match arg:
+    case None{}:
+      []
+    case Some{+text}:
+      Filter.who.whole(Filter.who.pieces(String.split(text, ',')), String.trim(text))
 
 # --- the records asked for ---
 

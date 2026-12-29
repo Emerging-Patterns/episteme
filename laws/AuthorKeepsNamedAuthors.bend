@@ -3,7 +3,12 @@
 # (laws/ToolQueryIsCliQuery.bend). `Filter.who(value)` reads the value: with
 # none the question names no author; else it names the value's pieces
 # between commas, each with its surrounding whitespace trimmed, the empty
-# ones dropped, in order.
+# ones dropped, in order, and then the whole value, trimmed, when it holds a
+# comma: a name may hold one ("Smith, J."), and asked for by its pieces
+# alone it was not found while those of others were ("Smith", "J.").
+# `author_value_names` says it for every value and every author: the authors
+# named are the pieces and the whole. A name that holds a comma is found
+# when it is the whole value, not as one of several.
 #
 # A question that names at least one author is answered with the paragraphs
 # of those authors alone, their names compared whole. What its readers named
@@ -83,8 +88,36 @@ law author_none_other:
   for +per: U32
   {all_by(D2.delivered(An.Answer.of(hits, rs, since, name <> who, names, budget, per)), name <> who) == True{} : Bool}
 
-# LAW: an example: the value's pieces between commas, trimmed, the empty
-# ones dropped
+# a name ahead of the others, unless it is empty
+def part.put(+name: String, rest: List<&2, String>) -> List<&2, String>:
+  match name:
+    case SNil{}:
+      rest
+    case SCon{_c, _t}:
+      name <> rest
+
+# the pieces of a value, trimmed, without the empty ones
+def parts(ps: List<&2, String>) -> List<&2, String>:
+  match ps:
+    case Nil{}:
+      []
+    case Con{piece, rest}:
+      part.put(String.trim(piece), parts(rest))
+
+# LAW: the authors a value names are its pieces between commas and, when it
+# has any, the whole of it
+law author_value_names:
+  for +text: String
+  for +author: String
+  {D2.one_of(F.Filter.who(Some{text}), author)
+    == Bool.or(D2.one_of(parts(String.split(text, ',')), author),
+      Bool.and(Bool.not(List.is_empty(&2, String, parts(String.split(text, ',')))),
+        String.eq(author, String.trim(text)))) : Bool}
+
+# LAW: examples: the value's pieces between commas, trimmed, the empty ones
+# dropped, then the whole; a value without a comma names one author, and one
+# of commas alone none
 law author_value_example:
   for u: Unit
-  {F.Filter.who(Some{" noah, agent ,,"}) == ["noah", "agent"] : List<&2, String>}
+  {[F.Filter.who(Some{" noah, agent ,"}), F.Filter.who(Some{" noah "}), F.Filter.who(Some{" , ,"})]
+    == [["noah", "agent", "noah, agent ,"], ["noah"], []] : List<&2, List<&2, String>>}
