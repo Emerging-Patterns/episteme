@@ -199,7 +199,10 @@ fresh 8000 "mark"
 # failed ingest removing its lock; a reshard mends it
 rm -rf "$work/lost"; cp -r "$shards" "$work/lost"
 rm "$shards/book:again%2Ftiny-book/tail.json"
+"$bin" show 'book:again/tiny-book@49' | grep -q 'seven gulls' || fail "show read the shards of a source without its tail"
+mv "$EPISTEME_HOME/ids" "$work/ids.away"
 if "$bin" show 'book:again/tiny-book@49' > /dev/null 2> "$work/err.txt"; then fail "a source without its tail was read"; fi
+mv "$work/ids.away" "$EPISTEME_HOME/ids"
 grep -q 'book:again%2Ftiny-book lacks a shard its sizes file names; run episteme ingest --reshard' "$work/err.txt" \
   || fail "no lost-tail refusal on read: $(cat "$work/err.txt")"
 cp "$work/after/covered.json" "$shards/covered.json"
@@ -532,12 +535,20 @@ for ts in '29/12/2026 07:01:02.123Z' '2026-12-29 07:01:02.123Z' '2026-12-29T7:01
   [ "$rc" = 1 ] && grep -q 'line 1 is no record' "$work/err.txt" || fail "the time $ts: exit $rc, $(cat "$work/err.txt")"
   [ "$(batches)" = "$n" ] || fail "the time $ts appended a batch"
 done
-# show reads only the shards of the source an id names: with a log batch
-# unreadable it still finds a record
-chmod 000 "$log/00000001.jsonl"
-"$bin" show 'note:x@one' > "$work/out.txt" || fail "show from the source's shards failed"
-grep -q '^#1: The lamp is dim and low.$' "$work/out.txt" || fail "show from the shards: $(cat "$work/out.txt")"
-chmod 644 "$log/00000001.jsonl"
+# show reads the line of the log for an id that names its source too, and not
+# a shard; without the notes it reads the shards of that source, and not the log
+shown_low() {
+  "$bin" show 'note:x@one' > "$work/out.txt" || fail "show $1 failed"
+  grep -q '^#1: The lamp is dim and low.$' "$work/out.txt" || fail "show $1: $(cat "$work/out.txt")"
+}
+low=$(ls -d "$EPISTEME_HOME"/shards/*/note:x)
+chmod 000 "$low"
+shown_low "by the notes"
+chmod 755 "$low"
+mv "$EPISTEME_HOME/ids" "$work/ids.away"; chmod 000 "$log"/*.jsonl
+shown_low "without the notes"
+"$bin" show 'note:x@one#2' > /dev/null 2>&1 && fail "a paragraph that is none without the notes"
+chmod 644 "$log"/*.jsonl; mv "$work/ids.away" "$EPISTEME_HOME/ids"
 
 # an id that is none is refused, and no shard is read for it
 rc=0; "$bin" show '' > "$work/out.txt" 2>&1 || rc=$?
@@ -709,18 +720,26 @@ said "notes written again"
 # when none holds it there is none
 { say m5 chat:b 'The fifth moved.'; say m2 chat:b 'The second of b.'; say chat:b@n chat:b 'Of b.'; } > "$work/m11.jsonl"
 "$bin" ingest records "$work/m11.jsonl" > /dev/null
-rm -rf "$work/before"; cp -r "$EPISTEME_HOME/shards" "$work/before"
+rm -rf "$work/before"; cp -r "$EPISTEME_HOME/shards" "$work/before"; cp "$ids/noted" "$work/noted.before"
 say chat:b@n chat:c 'Of c.' | "$bin" ingest records - > /dev/null
 of_b() { [ "$(shown chat:b@n | tail -n 1)" = '#1: Of b.' ] || fail "an id in the source it names and a later one, $1: $(shown chat:b@n)"; }
-of_b packed
+of_b "by the notes"
+cp -r "$ids" "$work/ids.all"; cp -r "$EPISTEME_HOME/shards" "$work/packed"
+rm -rf "$ids"
+of_b "without the notes"
 rm -rf "$EPISTEME_HOME/shards"; cp -r "$work/before" "$EPISTEME_HOME/shards"
-of_b waiting
+of_b "without the notes, a batch waiting"
 # of which no more than its lines with the id are parsed: they may be most of
 # the log, as while a reshard runs
 late=$(ls "$log"/*.jsonl | tail -n 1); cp "$late" "$work/late"; echo 'no record' >> "$late"
-of_b "beside a line waiting that is no record"
+of_b "without the notes, a line waiting that is no record"
 cp "$work/late" "$late"
+cp -r "$work/ids.all" "$ids"
+of_b "by the notes, a batch waiting"
+cp "$work/noted.before" "$ids/noted"; rm -rf "$EPISTEME_HOME/shards"; cp -r "$work/packed" "$EPISTEME_HOME/shards"
+of_b "the notes behind the shards"
 "$bin" ingest 2> /dev/null
+diff -r "$work/ids.all" "$ids" || fail "the notes after some were behind"
 cp -r "$ids" "$work/ids.held"
 "$bin" ingest records --complete "$work/m4.jsonl" > "$work/recs.txt"
 [ "$(cat "$work/recs.txt")" = "chat:b: 3 records" ] || fail "three records removed gave: $(cat "$work/recs.txt")"

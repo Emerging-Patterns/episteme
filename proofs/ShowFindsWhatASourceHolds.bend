@@ -7,8 +7,13 @@ import ../src/ids.bend as I
 import ../laws/ShowFindsAnyId.bend as F
 import ../laws/InputIsComparedByNotes.bend as D1
 import ../laws/ShowFindsWhatASourceHolds.bend as Laws
+import ../laws/ShowReadsOneSource.bend as SR
+import ../laws/SourceSplitIsOnePass.bend as OP
+import ../laws/defs/CurrentRecords.bend as D2
 import ./InputIsComparedByNotes.bend as P1
 import ./ShowFindsAnyId.bend as P2
+import ./ShowReadsOneSource.bend as P3
+import ./SourceSplitIsOnePass.bend as P4
 import ./lemmas/BoolFacts.bend as M1
 import ./lemmas/CurrentFacts.bend as M4
 import ./lemmas/PackingSteps.bend as M2
@@ -414,122 +419,6 @@ def end_held(hs, rec, g, e):
     case Con{+x, +rest}:
       end_held_at(rest, x, rec, g, e, er => end_held(rest, rec, g, er))
 
-# what is shown when there is a last record, a removal or not
-def shown_some(
-  gone: Bool,
-  +rec: R.Record,
-  +hs: List<&2, R.Record>,
-  +g: {L.Live.gone(rec) == gone : Bool},
-  e: {end(hs) == Some{rec} : Maybe<&2, R.Record>}
-) -> {F.either(R.Record, I.Ids.current(rec), L.Live.anywhere(hs)) == L.Live.anywhere(hs) : Maybe<&2, R.Record>}:
-  match gone:
-    case True{}:
-      %Equal.sym(Bool, L.Live.gone(rec), True{}, g)
-        : {F.either(R.Record, Bool.pick(Maybe<&2, R.Record>, _, None{}, Some{rec}), L.Live.anywhere(hs))
-          == L.Live.anywhere(hs) : Maybe<&2, R.Record>}
-      {==}
-    case False{}:
-      %Equal.sym(Bool, L.Live.gone(rec), False{}, g)
-        : {F.either(R.Record, Bool.pick(Maybe<&2, R.Record>, _, None{}, Some{rec}), L.Live.anywhere(hs))
-          == L.Live.anywhere(hs) : Maybe<&2, R.Record>}
-      Equal.sym(Maybe<&2, R.Record>, L.Live.anywhere(hs), Some{rec}, end_held(hs, rec, g, e))
-
-# what is shown, m being the last record and hs all those with the id
-def shown_step(
-  m: Maybe<&2, R.Record>,
-  +id: String,
-  +asks: List<&2, I.Asked>,
-  +log: List<&2, F.Batch>,
-  +hs: List<&2, R.Record>,
-  e: {end(hs) == m : Maybe<&2, R.Record>},
-  v: {Laws.versions(asks, id, log) == hs : List<&2, R.Record>}
-) -> {F.either(R.Record, I.Ids.now(m), L.Live.anywhere(Laws.versions(I.Ids.again(m, asks), id, log)))
-    == L.Live.anywhere(hs) : Maybe<&2, R.Record>}:
-  match m:
-    case None{}:
-      %Equal.sym(List<&2, R.Record>, hs, [], end_none(hs, e))
-        : {None{} == L.Live.anywhere(_) : Maybe<&2, R.Record>}
-      {==}
-    case Some{+rec}:
-      %Equal.sym(List<&2, R.Record>, Laws.versions(asks, id, log), hs, v)
-        : {F.either(R.Record, I.Ids.current(rec), L.Live.anywhere(_)) == L.Live.anywhere(hs) : Maybe<&2, R.Record>}
-      shown_some(L.Live.gone(rec), rec, hs, {==}, e)
-
-# a proof said twice, to be used twice
-def Twice(T: Type) -> Type:
-  Pair(T, T)
-
-# the batches up to the mark are noted, said twice
-def marked_two(
-  bs: List<&2, F.Batch>,
-  +covered: U32,
-  +nums: List<&2, U32>,
-  h: F.marked(bs, covered, nums)
-) -> Twice(F.marked(bs, covered, nums)):
-  match bs:
-    case Nil{}:
-      (Unit{}, Unit{})
-    case Con{F.Batch{+num, _ls}, +rest}:
-      match h:
-        case (+m, ms):
-          P1.two({Bool.or(U32.is_gt(num, covered), F.among(num, nums)) == True{} : Bool}, F.marked(rest, covered, nums),
-            (m, m), marked_two(rest, covered, nums, ms))
-
-# the last record found in the batches asked is the last of those with the id
-def asked_end(
-  +id: String,
-  +top: Nat,
-  +covered: U32,
-  +news: List<&2, U32>,
-  +olds: List<&2, U32>,
-  +log: List<&2, F.Batch>,
-  hn: Twice(F.numbered(log, log)),
-  hb: F.begun_all(log),
-  ht: D1.counted(log, top),
-  hm: F.marked(log, covered, List.append(&2, U32, news, olds))
-) -> {end(Laws.having(id, F.flat(log)))
-    == D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log) : Maybe<&2, R.Record>}:
-  match hn:
-    case (n1, n2):
-      %raw_end(id, F.flat(log))
-        : {_ == D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log)
-          : Maybe<&2, R.Record>}
-      %last_marked(id, covered, news, olds, log, log, n1, hb, hm)
-        : {_ == D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log)
-          : Maybe<&2, R.Record>}
-      Equal.sym(Maybe<&2, R.Record>,
-        D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log),
-        P1.last(id, covered, P2.known(I.Ids.key(id), news, olds, log), log),
-        P1.asked_last(id, top, covered, P2.known(I.Ids.key(id), news, olds, log), log, log, n2, ht))
-
-def finds(
-  +id: String,
-  +top: Nat,
-  +covered: U32,
-  +news: List<&2, U32>,
-  +olds: List<&2, U32>,
-  +log: List<&2, F.Batch>,
-  hn: Twice(F.numbered(log, log)),
-  hb: F.begun_all(log),
-  ht: Twice(D1.counted(log, top)),
-  hm: Twice(F.marked(log, covered, List.append(&2, U32, news, olds)))
-) -> {Laws.held(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log)
-    == L.Live.anywhere(Laws.having(id, F.flat(log))) : Maybe<&2, R.Record>}:
-  match hn:
-    case (n1, n2):
-      match ht:
-        case (t1, t2):
-          match hm:
-            case (m1, m2):
-              shown_step(D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log), id,
-                I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), log, Laws.having(id, F.flat(log)),
-                asked_end(id, top, covered, news, olds, log, P1.numbered_two(log, log, n1), hb, t1, m1),
-                versions_all(id, top, covered, news, olds, log, log, n2, t2, m2))
-
-def Laws.finds_what_is_held(id, top, covered, news, olds, log, hn, hb, ht, hm):
-  finds(id, top, covered, news, olds, log, P1.numbered_two(log, log, hn), hb, P1.counted_two(log, top, ht),
-    marked_two(log, covered, List.append(&2, U32, news, olds), hm))
-
 # --- what a source holds ---
 
 # what is held of the id is got
@@ -925,6 +814,387 @@ def Laws.held_by_its_source(id, xs, rec, e):
     case Con{+x, +rest}:
       some_step(String.eq(L.Live.id(x), id), id, x, rest, rec, {==}, e,
         er => Laws.held_by_its_source(id, rest, rec, er))
+
+# --- the source an id names ---
+
+# a record with the id or not, of the source or not, ahead of a list that is
+# the same put together either way
+def only_step(
+  hit: Bool,
+  mine: Bool,
+  +id: String,
+  +src: String,
+  +x: R.Record,
+  hs: List<&2, R.Record>,
+  +ys: List<&2, R.Record>,
+  +eh: {String.eq(L.Live.id(x), id) == hit : Bool},
+  em: {String.eq(S.Shard.src(x), src) == mine : Bool},
+  ih: {S.Shard.only(src, hs) == Laws.having(id, ys) : List<&2, R.Record>}
+) -> {S.Shard.only(src, I.Ids.more.if(hit, x, hs)) == Laws.having(id, S.Shard.only.if(mine, x, ys))
+    : List<&2, R.Record>}:
+  match hit mine:
+    case False{} False{}:
+      ih
+    case False{} True{}:
+      %Equal.sym(Bool, String.eq(L.Live.id(x), id), False{}, eh)
+        : {S.Shard.only(src, hs) == I.Ids.more.if(_, x, Laws.having(id, ys)) : List<&2, R.Record>}
+      ih
+    case True{} False{}:
+      %Equal.sym(Bool, String.eq(S.Shard.src(x), src), False{}, em)
+        : {S.Shard.only.if(_, x, S.Shard.only(src, hs)) == Laws.having(id, ys) : List<&2, R.Record>}
+      ih
+    case True{} True{}:
+      %Equal.sym(Bool, String.eq(S.Shard.src(x), src), True{}, em)
+        : {S.Shard.only.if(_, x, S.Shard.only(src, hs)) == Laws.having(id, x <> ys) : List<&2, R.Record>}
+      %Equal.sym(Bool, String.eq(L.Live.id(x), id), True{}, eh)
+        : {x <> S.Shard.only(src, hs) == I.Ids.more.if(_, x, Laws.having(id, ys)) : List<&2, R.Record>}
+      %ih : {x <> S.Shard.only(src, hs) == x <> _ : List<&2, R.Record>}
+      {==}
+
+# the records with an id that are of a source are the source's with the id
+law only_having:
+  for +id: String
+  for +src: String
+  for xs: List<&2, R.Record>
+  {S.Shard.only(src, Laws.having(id, xs)) == Laws.having(id, S.Shard.only(src, xs)) : List<&2, R.Record>}
+
+def only_having(id, src, xs):
+  match xs:
+    case Nil{}:
+      {==}
+    case Con{+x, +rest}:
+      only_step(String.eq(L.Live.id(x), id), String.eq(S.Shard.src(x), src), id, src, x, Laws.having(id, rest),
+        S.Shard.only(src, rest), {==}, {==}, only_having(id, src, rest))
+
+# a record with the id or not ahead of a list that has none without it
+def twice_step(
+  hit: Bool,
+  +id: String,
+  +x: R.Record,
+  hs: List<&2, R.Record>,
+  eh: {String.eq(L.Live.id(x), id) == hit : Bool},
+  ih: {Laws.having(id, hs) == hs : List<&2, R.Record>}
+) -> {Laws.having(id, I.Ids.more.if(hit, x, hs)) == I.Ids.more.if(hit, x, hs) : List<&2, R.Record>}:
+  match hit:
+    case False{}:
+      ih
+    case True{}:
+      %Equal.sym(Bool, String.eq(L.Live.id(x), id), True{}, eh)
+        : {I.Ids.more.if(_, x, Laws.having(id, hs)) == x <> hs : List<&2, R.Record>}
+      %ih : {x <> Laws.having(id, hs) == x <> _ : List<&2, R.Record>}
+      {==}
+
+# the records with the id are all of those with the id
+law having_twice:
+  for +id: String
+  for xs: List<&2, R.Record>
+  {Laws.having(id, Laws.having(id, xs)) == Laws.having(id, xs) : List<&2, R.Record>}
+
+def having_twice(id, xs):
+  match xs:
+    case Nil{}:
+      {==}
+    case Con{+x, +rest}:
+      twice_step(String.eq(L.Live.id(x), id), id, x, Laws.having(id, rest), {==}, having_twice(id, rest))
+
+# what is found of an id is what the last of the records with it says
+def find_end(
+  +id: String,
+  +xs: List<&2, R.Record>
+) -> {L.Live.find(id, xs) == I.Ids.now(end(Laws.having(id, xs))) : Maybe<&2, R.Record>}:
+  %raw_end(id, xs) : {L.Live.find(id, xs) == I.Ids.now(_) : Maybe<&2, R.Record>}
+  P1.raw_find(id, xs)
+
+# so the records with the id are enough to find it
+def find_having(
+  +id: String,
+  +xs: List<&2, R.Record>
+) -> {L.Live.find(id, Laws.having(id, xs)) == L.Live.find(id, xs) : Maybe<&2, R.Record>}:
+  %Equal.sym(Maybe<&2, R.Record>, L.Live.find(id, xs), I.Ids.now(end(Laws.having(id, xs))), find_end(id, xs))
+    : {L.Live.find(id, Laws.having(id, xs)) == _ : Maybe<&2, R.Record>}
+  %having_twice(id, xs) : {L.Live.find(id, Laws.having(id, xs)) == I.Ids.now(end(_)) : Maybe<&2, R.Record>}
+  find_end(id, Laws.having(id, xs))
+
+# in a source too
+def find_only(
+  +id: String,
+  +src: String,
+  +xs: List<&2, R.Record>
+) -> {L.Live.find(id, S.Shard.only(src, Laws.having(id, xs))) == L.Live.find(id, S.Shard.only(src, xs))
+    : Maybe<&2, R.Record>}:
+  %Equal.sym(List<&2, R.Record>, S.Shard.only(src, Laws.having(id, xs)), Laws.having(id, S.Shard.only(src, xs)),
+    only_having(id, src, xs)) : {L.Live.find(id, _) == L.Live.find(id, S.Shard.only(src, xs)) : Maybe<&2, R.Record>}
+  find_having(id, S.Shard.only(src, xs))
+
+def Laws.named_wins(id, src, xs, rec, e):
+  %Equal.sym(Maybe<&2, R.Record>, L.Live.find(id, S.Shard.only(src, Laws.having(id, xs))), Some{rec},
+    Equal.trans(Maybe<&2, R.Record>, L.Live.find(id, S.Shard.only(src, Laws.having(id, xs))),
+      L.Live.find(id, S.Shard.only(src, xs)), Some{rec}, find_only(id, src, xs), e))
+    : {L.Live.or(_, L.Live.anywhere(Laws.having(id, xs))) == Some{rec} : Maybe<&2, R.Record>}
+  {==}
+
+def Laws.else_anywhere(id, src, xs, e):
+  %Equal.sym(Maybe<&2, R.Record>, L.Live.find(id, S.Shard.only(src, Laws.having(id, xs))), None{},
+    Equal.trans(Maybe<&2, R.Record>, L.Live.find(id, S.Shard.only(src, Laws.having(id, xs))),
+      L.Live.find(id, S.Shard.only(src, xs)), None{}, find_only(id, src, xs), e))
+    : {L.Live.or(_, L.Live.anywhere(Laws.having(id, xs))) == L.Live.anywhere(Laws.having(id, xs))
+      : Maybe<&2, R.Record>}
+  {==}
+
+# an id is among the records with it when it is among all
+def has_step(
+  hit: Bool,
+  +id: String,
+  +x: R.Record,
+  hs: List<&2, R.Record>,
+  -has: Bool,
+  eh: {String.eq(L.Live.id(x), id) == hit : Bool},
+  ih: {L.Live.has(id, hs) == has : Bool}
+) -> {L.Live.has(id, I.Ids.more.if(hit, x, hs)) == Bool.or(hit, has) : Bool}:
+  match hit:
+    case False{}:
+      ih
+    case True{}:
+      %Equal.sym(Bool, String.eq(L.Live.id(x), id), True{}, eh) : {Bool.or(_, L.Live.has(id, hs)) == True{} : Bool}
+      {==}
+
+law has_having:
+  for +id: String
+  for xs: List<&2, R.Record>
+  {L.Live.has(id, Laws.having(id, xs)) == L.Live.has(id, xs) : Bool}
+
+def has_having(id, xs):
+  match xs:
+    case Nil{}:
+      {==}
+    case Con{+x, +rest}:
+      has_step(String.eq(L.Live.id(x), id), id, x, Laws.having(id, rest), L.Live.has(id, rest), {==},
+        has_having(id, rest))
+
+# what a batch says of an id its records with it say
+def latest_by(
+  has: Bool,
+  +id: String,
+  +ys: List<&2, R.Record>,
+  -held: List<&2, R.Record>
+) -> {L.Live.latest.if(has, id, Laws.having(id, ys), held) == L.Live.latest.if(has, id, ys, held)
+    : Maybe<&2, R.Record>}:
+  match has:
+    case True{}:
+      find_having(id, ys)
+    case False{}:
+      {==}
+
+# so what the batches waiting say of an id their records with it do
+def latest_having(
+  +id: String,
+  +src: String,
+  +waiting: List<&2, R.Record>,
+  +held: List<&2, R.Record>
+) -> {L.Live.latest(id, S.Shard.only(src, Laws.having(id, waiting)), held)
+    == L.Live.latest(id, S.Shard.only(src, waiting), held) : Maybe<&2, R.Record>}:
+  %Equal.sym(List<&2, R.Record>, S.Shard.only(src, Laws.having(id, waiting)),
+    Laws.having(id, S.Shard.only(src, waiting)), only_having(id, src, waiting))
+    : {L.Live.latest(id, _, held) == L.Live.latest(id, S.Shard.only(src, waiting), held) : Maybe<&2, R.Record>}
+  %Equal.sym(Bool, L.Live.has(id, Laws.having(id, S.Shard.only(src, waiting))),
+    L.Live.has(id, S.Shard.only(src, waiting)), has_having(id, S.Shard.only(src, waiting)))
+    : {L.Live.latest.if(_, id, Laws.having(id, S.Shard.only(src, waiting)), held)
+      == L.Live.latest(id, S.Shard.only(src, waiting), held) : Maybe<&2, R.Record>}
+  latest_by(L.Live.has(id, S.Shard.only(src, waiting)), id, S.Shard.only(src, waiting), held)
+
+def Laws.shards_say_the_same(cap, id, src, bs, olds, waiting, rec, hc, hf, hx, e):
+  Laws.named_wins(id, src, List.append(&2, R.Record, olds, waiting), rec,
+    (%Equal.sym(List<&2, R.Record>, S.Shard.only(src, List.append(&2, R.Record, olds, waiting)),
+        List.append(&2, R.Record, S.Shard.only(src, olds), S.Shard.only(src, waiting)),
+        OP.only_append(src, olds, waiting)) : {L.Live.find(id, _) == Some{rec} : Maybe<&2, R.Record>};
+      %Equal.sym(List<&2, R.Record>, S.Shard.only(src, olds), D2.flat(bs), hx)
+        : {L.Live.find(id, List.append(&2, R.Record, _, S.Shard.only(src, waiting))) == Some{rec}
+          : Maybe<&2, R.Record>};
+      %SR.show_waiting(cap, id, bs, S.Shard.only(src, waiting), hc, hf) : {_ == Some{rec} : Maybe<&2, R.Record>};
+      %latest_having(id, src, waiting, L.Live.held(S.Shard.pack(cap, 1, D2.after(bs, []))))
+        : {_ == Some{rec} : Maybe<&2, R.Record>};
+      e))
+
+# --- what is shown ---
+
+# what is shown when there is a last record, a removal or not, and the id
+# names no source
+def shown_unnamed(
+  gone: Bool,
+  +rec: R.Record,
+  +hs: List<&2, R.Record>,
+  +g: {L.Live.gone(rec) == gone : Bool},
+  e: {end(hs) == Some{rec} : Maybe<&2, R.Record>}
+) -> {F.either(R.Record, I.Ids.current(rec), L.Live.anywhere(hs)) == L.Live.anywhere(hs) : Maybe<&2, R.Record>}:
+  match gone:
+    case True{}:
+      %Equal.sym(Bool, L.Live.gone(rec), True{}, g)
+        : {F.either(R.Record, Bool.pick(Maybe<&2, R.Record>, _, None{}, Some{rec}), L.Live.anywhere(hs))
+          == L.Live.anywhere(hs) : Maybe<&2, R.Record>}
+      {==}
+    case False{}:
+      %Equal.sym(Bool, L.Live.gone(rec), False{}, g)
+        : {F.either(R.Record, Bool.pick(Maybe<&2, R.Record>, _, None{}, Some{rec}), L.Live.anywhere(hs))
+          == L.Live.anywhere(hs) : Maybe<&2, R.Record>}
+      Equal.sym(Maybe<&2, R.Record>, L.Live.anywhere(hs), Some{rec}, end_held(hs, rec, g, e))
+
+# and when it names one, the record's own or not
+def shown_named(
+  own: Bool,
+  gone: Bool,
+  +named: String,
+  +id: String,
+  +xs: List<&2, R.Record>,
+  +rec: R.Record,
+  eo: {String.eq(S.Shard.src(rec), named) == own : Bool},
+  +g: {L.Live.gone(rec) == gone : Bool},
+  e: {end(Laws.having(id, xs)) == Some{rec} : Maybe<&2, R.Record>}
+) -> {F.either(R.Record, I.Ids.now(I.Ids.own.if(own, rec)), L.Live.meant(Some{named}, id, Laws.having(id, xs)))
+    == L.Live.meant(Some{named}, id, Laws.having(id, xs)) : Maybe<&2, R.Record>}:
+  match own gone:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      %Equal.sym(Bool, L.Live.gone(rec), True{}, g)
+        : {F.either(R.Record, Bool.pick(Maybe<&2, R.Record>, _, None{}, Some{rec}),
+            L.Live.meant(Some{named}, id, Laws.having(id, xs)))
+          == L.Live.meant(Some{named}, id, Laws.having(id, xs)) : Maybe<&2, R.Record>}
+      {==}
+    case True{} False{}:
+      %Equal.sym(Bool, L.Live.gone(rec), False{}, g)
+        : {F.either(R.Record, Bool.pick(Maybe<&2, R.Record>, _, None{}, Some{rec}),
+            L.Live.meant(Some{named}, id, Laws.having(id, xs)))
+          == L.Live.meant(Some{named}, id, Laws.having(id, xs)) : Maybe<&2, R.Record>}
+      Equal.sym(Maybe<&2, R.Record>, L.Live.meant(Some{named}, id, Laws.having(id, xs)), Some{rec},
+        Laws.named_wins(id, named, xs, rec,
+          (%M3.eq_true(S.Shard.src(rec), named, eo)
+              : {L.Live.find(id, S.Shard.only(_, xs)) == Some{rec} : Maybe<&2, R.Record>}
+            Laws.held_by_its_source(id, xs, rec, end_held(Laws.having(id, xs), rec, g, e)))))
+
+# either way
+def shown_some(
+  src: Maybe<&2, String>,
+  +id: String,
+  +xs: List<&2, R.Record>,
+  +rec: R.Record,
+  e: {end(Laws.having(id, xs)) == Some{rec} : Maybe<&2, R.Record>}
+) -> {F.either(R.Record, I.Ids.sure(src, Some{rec}), L.Live.meant(src, id, Laws.having(id, xs)))
+    == L.Live.meant(src, id, Laws.having(id, xs)) : Maybe<&2, R.Record>}:
+  match src:
+    case None{}:
+      shown_unnamed(L.Live.gone(rec), rec, Laws.having(id, xs), {==}, e)
+    case Some{+named}:
+      shown_named(String.eq(S.Shard.src(rec), named), L.Live.gone(rec), named, id, xs, rec, {==}, {==}, e)
+
+# with no last record there is none to show
+def sure_none(src: Maybe<&2, String>) -> {None{} == I.Ids.sure(src, None{}) : Maybe<&2, R.Record>}:
+  match src:
+    case None{}:
+      {==}
+    case Some{_named}:
+      {==}
+
+# what is shown, m being the last record of those of xs with the id
+def shown_step(
+  m: Maybe<&2, R.Record>,
+  +src: Maybe<&2, String>,
+  +id: String,
+  +asks: List<&2, I.Asked>,
+  +log: List<&2, F.Batch>,
+  +xs: List<&2, R.Record>,
+  e: {end(Laws.having(id, xs)) == m : Maybe<&2, R.Record>},
+  v: {Laws.versions(asks, id, log) == Laws.having(id, xs) : List<&2, R.Record>}
+) -> {F.either(R.Record, I.Ids.sure(src, m), L.Live.meant(src, id, Laws.versions(I.Ids.again(m, asks), id, log)))
+    == L.Live.meant(src, id, Laws.having(id, xs)) : Maybe<&2, R.Record>}:
+  match m:
+    case None{}:
+      %Equal.sym(List<&2, R.Record>, Laws.having(id, xs), [], end_none(Laws.having(id, xs), e))
+        : {F.either(R.Record, I.Ids.sure(src, None{}), L.Live.meant(src, id, [])) == L.Live.meant(src, id, _)
+          : Maybe<&2, R.Record>}
+      %sure_none(src)
+        : {F.either(R.Record, _, L.Live.meant(src, id, [])) == L.Live.meant(src, id, []) : Maybe<&2, R.Record>}
+      {==}
+    case Some{+rec}:
+      %Equal.sym(List<&2, R.Record>, Laws.versions(asks, id, log), Laws.having(id, xs), v)
+        : {F.either(R.Record, I.Ids.sure(src, Some{rec}), L.Live.meant(src, id, _))
+          == L.Live.meant(src, id, Laws.having(id, xs)) : Maybe<&2, R.Record>}
+      shown_some(src, id, xs, rec, e)
+
+# a proof said twice, to be used twice
+def Twice(T: Type) -> Type:
+  Pair(T, T)
+
+# the batches up to the mark are noted, said twice
+def marked_two(
+  bs: List<&2, F.Batch>,
+  +covered: U32,
+  +nums: List<&2, U32>,
+  h: F.marked(bs, covered, nums)
+) -> Twice(F.marked(bs, covered, nums)):
+  match bs:
+    case Nil{}:
+      (Unit{}, Unit{})
+    case Con{F.Batch{+num, _ls}, +rest}:
+      match h:
+        case (+m, ms):
+          P1.two({Bool.or(U32.is_gt(num, covered), F.among(num, nums)) == True{} : Bool}, F.marked(rest, covered, nums),
+            (m, m), marked_two(rest, covered, nums, ms))
+
+# the last record found in the batches asked is the last of those with the id
+def asked_end(
+  +id: String,
+  +top: Nat,
+  +covered: U32,
+  +news: List<&2, U32>,
+  +olds: List<&2, U32>,
+  +log: List<&2, F.Batch>,
+  hn: Twice(F.numbered(log, log)),
+  hb: F.begun_all(log),
+  ht: D1.counted(log, top),
+  hm: F.marked(log, covered, List.append(&2, U32, news, olds))
+) -> {end(Laws.having(id, F.flat(log)))
+    == D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log) : Maybe<&2, R.Record>}:
+  match hn:
+    case (n1, n2):
+      %raw_end(id, F.flat(log))
+        : {_ == D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log)
+          : Maybe<&2, R.Record>}
+      %last_marked(id, covered, news, olds, log, log, n1, hb, hm)
+        : {_ == D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log)
+          : Maybe<&2, R.Record>}
+      Equal.sym(Maybe<&2, R.Record>,
+        D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log),
+        P1.last(id, covered, P2.known(I.Ids.key(id), news, olds, log), log),
+        P1.asked_last(id, top, covered, P2.known(I.Ids.key(id), news, olds, log), log, log, n2, ht))
+
+def finds(
+  +id: String,
+  +top: Nat,
+  +covered: U32,
+  +news: List<&2, U32>,
+  +olds: List<&2, U32>,
+  +log: List<&2, F.Batch>,
+  hn: Twice(F.numbered(log, log)),
+  hb: F.begun_all(log),
+  ht: Twice(D1.counted(log, top)),
+  hm: Twice(F.marked(log, covered, List.append(&2, U32, news, olds)))
+) -> {Laws.held(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log)
+    == L.Live.meant(L.Live.source(id), id, Laws.having(id, F.flat(log))) : Maybe<&2, R.Record>}:
+  match hn:
+    case (n1, n2):
+      match ht:
+        case (t1, t2):
+          match hm:
+            case (m1, m2):
+              shown_step(D1.asked(I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), id, log),
+                L.Live.source(id), id, I.Ids.asks(top, covered, P2.known(I.Ids.key(id), news, olds, log)), log,
+                F.flat(log),
+                asked_end(id, top, covered, news, olds, log, P1.numbered_two(log, log, n1), hb, t1, m1),
+                versions_all(id, top, covered, news, olds, log, log, n2, t2, m2))
+
+def Laws.finds_what_is_held(id, top, covered, news, olds, log, hn, hb, ht, hm):
+  finds(id, top, covered, news, olds, log, P1.numbered_two(log, log, hn), hb, P1.counted_two(log, top, ht),
+    marked_two(log, covered, List.append(&2, U32, news, olds), hm))
 
 # --- what comes before ---
 
