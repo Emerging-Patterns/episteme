@@ -19,11 +19,29 @@
 # removes each current record whose id the input lacks, in order
 # (`complete_lacking`). So a run over the same input again appends nothing.
 # No cursor is kept: what is current is read from the store.
+#
+# A record is not compared with every current one, nor with every other of
+# the input: they are kept by a number made of their ids (`Live.tree`), and a
+# record is compared with the few its own number leads to. What a run gives is
+# what each record on its own gives against all of `held` (`input_each`), and
+# the last records of the input are those whose id no later one has
+# (`input_last`).
 import Base
 import ../src/record.bend as R
 import ../src/live.bend as L
 import ../src/intake.bend as I
 import ./defs/InputRecords.bend as D1
+
+# LAW: the last records of the input are those whose id no later one has
+law input_last:
+  for xs: List<&2, R.Record>
+  {I.Intake.last(xs) == D1.lasts(xs) : List<&2, R.Record>}
+
+# LAW: a run gives what each record gives against all the current ones
+law input_each:
+  for +held: List<&2, R.Record>
+  for xs: List<&2, R.Record>
+  {I.Intake.ones(held, xs) == D1.each(held, xs) : List<&2, R.Record>}
 
 # LAW: a record the same as the current one with its id gives nothing
 law input_same:
@@ -71,7 +89,7 @@ law removal_clears:
 law input_frame:
   for +i: String
   for +held: List<&2, R.Record>
-  for xs: List<&2, R.Record>
+  for +xs: List<&2, R.Record>
   for +h: {L.Live.has(i, xs) == False{} : Bool}
   {L.Live.has(i, I.Intake.ones(held, xs)) == False{} : Bool}
 

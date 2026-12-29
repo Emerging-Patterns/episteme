@@ -11,6 +11,7 @@ import ../laws/defs/CurrentRecords.bend as D1
 import ../laws/defs/Specification.bend as D2
 import ../laws/defs/FrozenShards.bend as D3
 import ./ChangedRecordKeepsItsPlace.bend as P1
+import ./lemmas/RecordsById.bend as BI
 import ./lemmas/BoolFacts.bend as M0
 import ./lemmas/CurrentFacts.bend as M1
 
@@ -121,9 +122,10 @@ def apart_distinct(m, hd):
 def Laws.repack_live(cap, m, ys, hc, hf, hd):
   %Equal.sym(List<&2, R.Record>, L.Live.held(S.Shard.pack(cap, 1, m)), m,
     GB.held_pack(cap, 1, m, hc, hf, apart_distinct(m, hd)))
-    : {S.Shard.pack(cap, 1, L.Live.next(_, ys)) == S.Shard.pack(cap, 1, L.Live.next(m, ys))
+    : {S.Shard.pack(cap, 1, L.Live.next.by(_, ys)) == S.Shard.pack(cap, 1, L.Live.next(m, ys))
       : List<&2, S.Shard>}
-  {==}
+  Equal.cong(List<&2, R.Record>, List<&2, S.Shard>, t => S.Shard.pack(cap, 1, t), L.Live.next.by(m, ys),
+    L.Live.next(m, ys), BI.next_by(m, ys))
 
 def Laws.extend_live(cap, n, m, ys, hc, hy, hf):
   %Equal.sym(List<&2, R.Record>, L.Live.next(m, ys), List.append(&2, R.Record, m, L.Live.of(ys)),

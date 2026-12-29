@@ -171,14 +171,35 @@ def Intake.sources(xs: List<&2, R.Record>, +seen: List<&2, String>) -> List<&2, 
       Intake.sources.if(Intake.mem(src, seen), src, _u => Intake.sources(rest, seen),
         _u => Intake.sources(rest, src <> seen))
 
+# records by their ids, and those of them that are the last of theirs
+type Lasts is Data:
+  Lasts{tree: L.Tree, recs: List<&2, R.Record>}
+
+# one more record ahead: it is a last one when none of the others has its id
+def Intake.last.put(+x: R.Record, got: Lasts) -> Lasts:
+  match got:
+    case Lasts{+tree, recs}:
+      Lasts{L.Live.grow(x, tree),
+        Intake.put(Bool.not(L.Live.has(L.Live.id(x), L.Live.near(L.Live.id(x), tree))), x, recs)}
+
+# records by their ids beside the last of each id, in order
+def Intake.last.go(xs: List<&2, R.Record>) -> Lasts:
+  match xs:
+    case Nil{}:
+      Lasts{L.Live.tree([]), []}
+    case Con{x, rest}:
+      Intake.last.put(x, Intake.last.go(rest))
+
+# the last records of a pair
+def Intake.last.recs(got: Lasts) -> List<&2, R.Record>:
+  match got:
+    case Lasts{_tree, recs}:
+      recs
+
 # the records of xs whose id no later record of xs has: the last of each
 # id, in order
 def Intake.last(xs: List<&2, R.Record>) -> List<&2, R.Record>:
-  match xs:
-    case Nil{}:
-      []
-    case Con{+x, +rest}:
-      Intake.put(Bool.not(L.Live.has(L.Live.id(x), rest)), x, Intake.last(rest))
+  Intake.last.recs(Intake.last.go(xs))
 
 # --- the plan ---
 
@@ -214,13 +235,18 @@ def Intake.vs(cur: Maybe<&2, R.Record>, +x: R.Record, rest: List<&2, R.Record>) 
 def Intake.one(+held: List<&2, R.Record>, +x: R.Record, rest: List<&2, R.Record>) -> List<&2, R.Record>:
   Intake.vs(L.Live.pick(L.Live.id(x), held), x, rest)
 
-# what the records give against the current records held, in order
-def Intake.ones(+held: List<&2, R.Record>, xs: List<&2, R.Record>) -> List<&2, R.Record>:
+# what the records give against the current records held, in order; each is
+# looked up among the few of the tree of held its id leads to
+def Intake.ones.in(+tree: L.Tree, xs: List<&2, R.Record>) -> List<&2, R.Record>:
   match xs:
     case Nil{}:
       []
     case Con{+x, rest}:
-      Intake.one(held, x, Intake.ones(held, rest))
+      Intake.one(L.Live.near(L.Live.id(x), tree), x, Intake.ones.in(tree, rest))
+
+# what the records give against the current records held, in order
+def Intake.ones(held: List<&2, R.Record>, xs: List<&2, R.Record>) -> List<&2, R.Record>:
+  Intake.ones.in(L.Live.tree(held), xs)
 
 # the removal of a current record ahead of rest when the input lacks its id
 def Intake.lacks.if(lacks: Bool, rec: R.Record, rest: List<&2, R.Record>) -> List<&2, R.Record>:
@@ -230,13 +256,19 @@ def Intake.lacks.if(lacks: Bool, rec: R.Record, rest: List<&2, R.Record>) -> Lis
     case False{}:
       rest
 
-# the removals of the current records whose id no record of xs has, in order
-def Intake.lacks(held: List<&2, R.Record>, +xs: List<&2, R.Record>) -> List<&2, R.Record>:
+# the removals of the current records whose id no record of a tree has, in
+# order
+def Intake.lacks.in(held: List<&2, R.Record>, +tree: L.Tree) -> List<&2, R.Record>:
   match held:
     case Nil{}:
       []
     case Con{+h, rest}:
-      Intake.lacks.if(Bool.not(L.Live.has(L.Live.id(h), xs)), h, Intake.lacks(rest, xs))
+      Intake.lacks.if(Bool.not(L.Live.has(L.Live.id(h), L.Live.near(L.Live.id(h), tree))), h,
+        Intake.lacks.in(rest, tree))
+
+# the removals of the current records whose id no record of xs has, in order
+def Intake.lacks(held: List<&2, R.Record>, xs: List<&2, R.Record>) -> List<&2, R.Record>:
+  Intake.lacks.in(held, L.Live.tree(xs))
 
 # what a run appends for one source: each input record's, then, when the
 # input is the whole source, the removals of the current records it lacks
