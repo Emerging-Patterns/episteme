@@ -333,6 +333,16 @@ for want in '"via":"ask","question":"q","filter":["book:tiny/"],"since":null,"au
   case $line in *"$want"*) ;; *) fail "the telemetry line lacks $want: $line" ;; esac
 done
 grep -qF '"via":"eval","question":"q","filter":["book:none/"],' "$tele" || fail "no eval telemetry line"
+# a line that a power loss cut short stays by itself: the next question's is
+# whole on the line after it, and the one after that leaves no line empty
+for left in '{"ts":"2026-01-0' '\0\0\0'; do
+  : > "$tele"; for i in 1 2; do "$bin" ask --filter book:tiny/ "q" > /dev/null 2>&1 || true; done
+  [ "$(wc -l < "$tele")" = 2 ] || fail "two questions left $(wc -l < "$tele") lines in an empty telemetry file"
+  printf "$left" >> "$tele"
+  for i in 1 2; do "$bin" ask --filter book:tiny/ "q" > /dev/null 2>&1 || true; done
+  [ "$(wc -l < "$tele")" = 5 ] && [ "$(grep -ac '^{"ts":"[-0-9T:.]*Z","via":"ask","question":"q".*]}$' "$tele")" = 4 ] \
+    || fail "questions asked after a cut line are not on lines of their own"
+done
 rc=0; "$bin" ask --filter book:tiny/ --since 2000-01-01T00:00:00.000Z "q" > "$work/out.txt" 2> "$work/err.txt" || rc=$?
 [ "$rc" = 2 ] || fail "ask since before every record exited $rc, not 2: no shard reached the dead pool"
 config 100

@@ -170,9 +170,11 @@
 # and `eval` run (via "ask", "serve" and "eval"), appends one line,
 # `Tele.line` of the run (laws/TelemetryLineOfARun.bend), to
 # `telemetry.jsonl` under `Store.home()`, opened for append and written in
-# one write: its ts is `now_iso` at the start of `Ask.collect`, its ms runs
-# from then to the run's excerpts (delivery not counted), its code and
-# refusal are the refusal's (exit 1 when nothing of the log is packed,
+# one write, a line feed ahead when the file does not end with one
+# (`Tele.gap`: a power loss in a write leaves half a line): its ts is
+# `now_iso` at the start of `Ask.collect`, its ms runs from then to the
+# run's excerpts (delivery not counted), its code and refusal are the
+# refusal's (exit 1 when nothing of the log is packed,
 # with no shards; exit 2 when no reader is healthy or none could rank the
 # run, with no reads) or else
 # `Read.code` of the reads and "", and its sources are every shard
@@ -183,7 +185,8 @@
 # on; telemetry never changes what a question answers or its exit code.
 #
 # Why it is trusted: It is one append over the pure line;
-# `tests/smoke.sh` checks a refused question's line.
+# `tests/smoke.sh` checks a refused question's line, and those of
+# questions asked after a line that was cut short.
 import Base
 import ./shard.bend as S
 import ./filter.bend as F
@@ -1011,22 +1014,63 @@ def Ask.wrote(pair: File & Result<&1, &1, U32 & String, Unit>, +path: String) ->
         File.close(handle)
         Ask.tele.err(res, path)
 
-# the line appended to the open telemetry file, or the failed open said
-def Ask.opened(res: Result<&1, &1, U32 & String, File>, +line: String, +path: String) -> IO(Unit):
+# the text appended to the open telemetry file, or the failed open said
+def Ask.opened(res: Result<&1, &1, U32 & String, File>, text: String, +path: String) -> IO(Unit):
   match res:
     case Fail{(code, why)}:
       IO.print_err("episteme: telemetry: " ++ Sys.err.os(code, why, path))
     case Done{handle}:
       do IO<Unit>:
-        pair : File & Result<&1, &1, U32 & String, Unit> <- File.write(handle, line ++ "\n")
+        pair : File & Result<&1, &1, U32 & String, Unit> <- File.write(handle, text)
         Ask.wrote(pair, path)
 
-# append a line to telemetry.jsonl under the store, in one write
+# the octets read of a file, closed; none when they were not read
+def Ask.octets(pair: File & Result<&1, &1, U32 & String, List<&2, U32>>) -> IO(List<&2, U32>):
+  match pair:
+    case (handle, res):
+      do IO<List<&2, U32>>:
+        File.close(handle)
+        return Result.default(&1, &1, U32 & String, List<&2, U32>, res, [])
+
+# the last octet of an open file by its size, none of an empty one or when
+# its size was not read
+def Ask.end.at(handle: File, res: Result<&1, &1, U32 & String, U32>) -> IO(List<&2, U32>):
+  match res:
+    case Fail{_why}:
+      do IO<List<&2, U32>>:
+        File.close(handle)
+        return []
+    case Done{size}:
+      do IO<List<&2, U32>>:
+        got : File & Result<&1, &1, U32 & String, List<&2, U32>> <-
+          File.read_at(handle, U32.sub(U32.max(size, 1), 1), 1)
+        Ask.octets(got)
+
+# the last octet of an open file beside its size
+def Ask.end.pair(pair: File & Result<&1, &1, U32 & String, U32>) -> IO(List<&2, U32>):
+  match pair:
+    case (handle, res):
+      Ask.end.at(handle, res)
+
+# the last octet of a file that was opened, none when it was not
+def Ask.end.of(res: Result<&1, &1, U32 & String, File>) -> IO(List<&2, U32>):
+  match res:
+    case Fail{_why}:
+      IO.pure(List<&2, U32>, [])
+    case Done{handle}:
+      do IO<List<&2, U32>>:
+        sized : File & Result<&1, &1, U32 & String, U32> <- File.size(handle)
+        Ask.end.pair(sized)
+
+# append a line to telemetry.jsonl under the store, in one write, on a line
+# of its own (T.Tele.gap)
 def Ask.tele(+line: String) -> IO(Unit):
   do IO<Unit>:
     +path : String <- St.Store.path("telemetry.jsonl")
+    old : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    end : List<&2, U32> <- Ask.end.of(old)
     res : Result<&1, &1, U32 & String, File> <- File.open(path, "a")
-    Ask.opened(res, line, path)
+    Ask.opened(res, String.concat([T.Tele.gap(end), line, "\n"]), path)
 
 # the run's result after its telemetry line
 def Ask.logged(

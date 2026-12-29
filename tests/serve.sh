@@ -201,6 +201,8 @@ sed -i 's/"budget_tokens": 60000}/"budget_tokens": 60000, "depth_tokens": 1}/' "
 [ "$(said)" = 1 ] && [ "$(grep -c '^#[0-9]*: ' "$work/deep.txt")" = 1 ] || fail "the settings' depth_tokens was not the run's depth: $(said)"
 "$bin" ask --depth 2 --filter book:tiny/ "what" > "$work/deep.txt" 2> "$work/err.txt" || fail "ask --depth 2: $(cat "$work/err.txt")"
 [ "$(said)" = 2 ] && [ "$(grep -c '^#[0-9]*: ' "$work/deep.txt")" = 2 ] || fail "the flag's depth did not win over the settings': $(said)"
+"$bin" ask --depth 0 --filter book:tiny/ "what" > "$work/deep.txt" 2> "$work/err.txt" || true
+[ "$(said)" = 0 ] || fail "the reader was not told the depth 0: $(said)"
 if "$bin" ask --depth deep --filter book:tiny/ "what" > "$work/deep.txt" 2> "$work/err.txt"; then fail "a depth that is no number was taken"; fi
 grep -q -- '--depth takes a whole number of tokens, not deep' "$work/err.txt" || fail "the refusal of a bad depth: $(cat "$work/err.txt")"
 
