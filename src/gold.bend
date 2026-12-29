@@ -27,7 +27,7 @@
 # first gold span stops a run whose offsets are not code-point offsets.
 import Base
 import ./store.bend as St
-import ezsys@0.2.0.0/main.bend as Sys
+import ezsys@0.4.0.0/main.bend as Sys
 import 0x856d414a32087762da315b6efc605eaa/yaml.bend as Y
 import 0x856d414a32087762da315b6efc605eaa/value.bend as V
 import 0x856d414a32087762da315b6efc605eaa/token.bend as T

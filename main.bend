@@ -65,7 +65,7 @@ import ezjson@1.5.0.0/src/value.bend as Value
 import ezmcp@0.8.0.0/main.bend as Mcp
 import ezmcp@0.8.0.0/src/rpc.bend as Rpc
 import ezmcp@0.8.0.0/src/server.bend as Server
-import ezsys@0.2.0.0/main.bend as Sys
+import ezsys@0.4.0.0/main.bend as Sys
 import shake@0.10.0.0/main.bend as Shake
 
 # the counts of lights added
@@ -79,7 +79,8 @@ def stat.lights(ls: List<&2, St.Light>, sts: List<&2, Cl.Stat>) -> List<&2, Cl.S
           stat.lights(rest, Cl.Cli.stat.light(sized, shard, recs, sts))
 
 # the table of sources when the shards are not behind the log, else the
-# refusal
+# refusal. The lights come in source order, and a count goes to its source's
+# place from the front of the table: counted last first, each is at the front.
 def sources.of(behind: Maybe<&2, String>, +cap: U32) -> IO(Result<&2, &2, String, String>):
   match behind:
     case Some{why}:
@@ -87,7 +88,8 @@ def sources.of(behind: Maybe<&2, String>, +cap: U32) -> IO(Result<&2, &2, String
     case None{}:
       do IO<Result<&2, &2, String, String>>:
         ls : List<&2, St.Light> <- St.Store.light(cap, St.Store.every())
-        return Done{"source records paragraphs shards\n" ++ Cl.Cli.stat.lines(stat.lights(ls, []))}
+        return Done{"source records paragraphs shards\n" ++ Cl.Cli.stat.lines(
+          stat.lights(List.reverse(&2, St.Light, ls), []))}
 
 # each source with its records, paragraphs and shards, or the refusal when
 # the shards are behind the log

@@ -5,6 +5,7 @@ import ../src/record.bend as R
 import ../src/shard.bend as S
 import ../src/cli.bend as Cl
 import ../laws/SourcesCountsEachSource.bend as Laws
+import ./lemmas/ParagraphScan.bend as Scan
 
 def Laws.first_opens(_start, _end, _text, _rest):
   {==}
@@ -59,5 +60,12 @@ def Laws.light_read(_shard, _recs, _sts):
 def Laws.light_sized(_paras, _n, _items, _src, _more, _chars, _frozen, _recs, _sts):
   {==}
 
-def Laws.lines_one(_source, _records, _paras, _shards, _rest):
-  {==}
+def Laws.lines_one(source, records, paras, shards, rest):
+  Equal.sym(String,
+    source ++ " " ++ U32.show(records) ++ " " ++ U32.show(paras) ++ " " ++ U32.show(shards) ++ "\n"
+      ++ (Cl.Cli.stat.lines(rest) ++ ""),
+    source ++ " " ++ U32.show(records) ++ " " ++ U32.show(paras) ++ " " ++ U32.show(shards) ++ "\n"
+      ++ Cl.Cli.stat.lines(rest),
+    Equal.cong(String, String,
+      t => source ++ " " ++ U32.show(records) ++ " " ++ U32.show(paras) ++ " " ++ U32.show(shards) ++ "\n" ++ t,
+      Cl.Cli.stat.lines(rest) ++ "", Cl.Cli.stat.lines(rest), Scan.app_nil(Cl.Cli.stat.lines(rest))))
