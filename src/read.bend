@@ -297,6 +297,15 @@ def Read.code(rs: List<&2, Read>) -> U32:
     case Con{r, rest}:
       Read.code.if(Read.ok(r), _u => Read.code(rest))
 
+# the exit code of a run as it was delivered: 1 when what the readers named
+# could not be written, else that of its reads
+def Read.code.told(written: Bool, rs: List<&2, Read>) -> U32:
+  match written:
+    case True{}:
+      Read.code(rs)
+    case False{}:
+      1
+
 # --- shards that went while they were read ---
 
 # the number in the run of the shard a read is of
@@ -1010,6 +1019,17 @@ def Read.more(printed: Bool, dir: String, name: String) -> String:
   String.concat([Read.more.head(printed),
     dir, "/ (one file per source, in time order; INDEX.md lists them). The next best are its page-2.md",
     " and on, best first; `episteme show runs/", name, "/<file>` prints one of its files"])
+
+# the line after the printed excerpts (any, whether there are some) of a run
+# that is not whole and whose files could not be written, and why
+def Read.unwritten(printed: Bool, why: String) -> String:
+  match printed:
+    case True{}:
+      "\nThe readers named more than is printed above: the best ranked is printed. The rest could not be written to run files: "
+        ++ why
+    case False{}:
+      ("\nNothing is printed above: the readers named more than a question prints and ranked none of it "
+        ++ "before the rest. It could not be written to run files: ") ++ why
 
 # a page's run file: page-<k>.md
 def Read.page.file(k: Nat) -> String:

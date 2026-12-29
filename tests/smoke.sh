@@ -275,6 +275,16 @@ grep -qF "$EPISTEME_HOME/lock exists: another ingest is running; if none is, rem
 [ -z "$(find "$EPISTEME_HOME" -type f -newer "$work/mark")" ] || fail "a refused ingest wrote a file"
 rmdir "$EPISTEME_HOME/lock"
 
+# a lock that can't be made and is not there is no other ingest's: the reason
+# is said, and it is no run to try again
+chmod 500 "$EPISTEME_HOME"
+if [ ! -w "$EPISTEME_HOME" ]; then
+  rc=0; book locked > /dev/null 2> "$work/err.txt" || rc=$?
+  [ "$rc" = 1 ] || fail "an ingest that can't make its lock exited $rc, not 1: $(cat "$work/err.txt")"
+  grep -q "^episteme: mkdir: .*$EPISTEME_HOME/lock.*: Permission denied$" "$work/err.txt" || fail "a lock that can't be made: $(cat "$work/err.txt")"
+fi
+chmod 700 "$EPISTEME_HOME"
+
 # config refusals: a field missing, by name
 mv "$EPISTEME_HOME/config.json" "$work/config.json"
 sed 's/, "budget_tokens": 60000//' "$work/config.json" > "$EPISTEME_HOME/config.json"

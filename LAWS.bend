@@ -52,6 +52,7 @@
 # laws/ShardLabelsNumberParagraphs.bend, a quantified law no guarantee
 # claims. They promise nothing beyond the equality each states.
 import Base
+import ./laws/AnswerOutlivesItsRunFiles.bend as AnswerOutlivesItsRunFiles
 import ./laws/AskingsArePassedOver.bend as AskingsArePassedOver
 import ./laws/AuthorKeepsNamedAuthors.bend as AuthorKeepsNamedAuthors
 import ./laws/BareDotIsNoSource.bend as BareDotIsNoSource
@@ -107,6 +108,7 @@ import ./laws/NoSinceChangesNothing.bend as NoSinceChangesNothing
 import ./laws/NoticeAnswerTellsReads.bend as NoticeAnswerTellsReads
 import ./laws/NumberIdsFail.bend as NumberIdsFail
 import ./laws/OnlyTheLastShardIsOpen.bend as OnlyTheLastShardIsOpen
+import ./laws/OnlyWhatIsThereIsTaken.bend as OnlyWhatIsThereIsTaken
 import ./laws/OrderedTakesFirstRead.bend as OrderedTakesFirstRead
 import ./laws/OtherSourceNotRecalled.bend as OtherSourceNotRecalled
 import ./laws/OverlapIsRecalled.bend as OverlapIsRecalled
