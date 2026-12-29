@@ -854,6 +854,112 @@ def Laws.swap_seen(steps, covered, ss, swap, h):
 def Laws.unnamed_seen(_swap, h):
   h
 
+# --- one look after the last shard was read ---
+
+# the type of what is there, for what is
+def some_only(got: Maybe<&2, S.Shard>) -> Data:
+  match got:
+    case None{}:
+      Unit
+    case Some{_sh}:
+      Empty
+
+# nothing is no shard
+def none_some(-sh: S.Shard, e: {None{} == Some{sh} : Maybe<&2, S.Shard>}) -> Empty:
+  %e : some_only(_)
+  Unit{}
+
+# the set after two lists of turns is that after the second from that after
+# the first
+def turned_app(
+  before: List<&2, Laws.Turn>,
+  -later: List<&2, Laws.Turn>,
+  st: K.Held
+) -> {Laws.turned(List.append(&2, Laws.Turn, before, later), st)
+  == Laws.turned(later, Laws.turned(before, st)) : K.Held}:
+  match before:
+    case Nil{}:
+      {==}
+    case Con{Laws.Goes{step}, rest}:
+      turned_app(rest, later, Laws.after([step], st))
+    case Con{Laws.Again{covered, ss}, rest}:
+      turned_app(rest, later, K.Packed.again(covered, ss))
+
+# no turn of the second of two lists has the batch when none of both has it
+def others_later(
+  before: List<&2, Laws.Turn>,
+  +later: List<&2, Laws.Turn>,
+  +swap: U32,
+  h: {Laws.others(List.append(&2, Laws.Turn, before, later), swap) == True{} : Bool}
+) -> {Laws.others(later, swap) == True{} : Bool}:
+  match before:
+    case Nil{}:
+      h
+    case Con{Laws.Goes{_step}, rest}:
+      others_later(rest, later, swap, h)
+    case Con{Laws.Again{+covered, _ss}, +rest}:
+      others_later(rest, later, swap, M2.and_r(Bool.not(U32.is_eq(covered, swap)),
+        Laws.others(List.append(&2, Laws.Turn, rest, later), swap), h))
+
+# a set that names another swap names another after any turns none of which
+# has that swap
+def stays_other(
+  turns: List<&2, Laws.Turn>,
+  +st: K.Held,
+  +swap: U32,
+  +hn: {Laws.others(turns, swap) == True{} : Bool},
+  h: {K.Packed.still(Some{st}, swap) == False{} : Bool}
+) -> {K.Packed.still(Some{Laws.turned(turns, st)}, swap) == False{} : Bool}:
+  match turns:
+    case Nil{}:
+      h
+    case Con{Laws.Goes{+step}, rest}:
+      stays_other(rest, Laws.after([step], st), swap, hn,
+        %Equal.sym(U32, K.Packed.swap(Some{Laws.after([step], st)}), K.Packed.swap(Some{st}), swap_after([step], st))
+          : {U32.is_eq(_, swap) == False{} : Bool}
+        h)
+    case Con{Laws.Again{+covered, +ss}, +rest}:
+      stays_other(rest, K.Packed.again(covered, ss), swap,
+        M2.and_r(Bool.not(U32.is_eq(covered, swap)), Laws.others(rest, swap), hn),
+        M3.not_t(U32.is_eq(covered, swap), M2.and_l(Bool.not(U32.is_eq(covered, swap)), Laws.others(rest, swap), hn)))
+
+# kept_read, by whether the set after the turns before names the swap
+def kept_read.go(
+  c: Bool,
+  +mid: K.Held,
+  +later: List<&2, Laws.Turn>,
+  +swap: U32,
+  got: Maybe<&2, S.Shard>,
+  -sh: S.Shard,
+  hn: {Laws.others(later, swap) == True{} : Bool},
+  hk: {K.Packed.kept(got, swap, Some{Laws.turned(later, mid)}) == Some{sh} : Maybe<&2, S.Shard>},
+  e: {K.Packed.still(Some{mid}, swap) == c : Bool}
+) -> {c == True{} : Bool}:
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      Empty.absurd({False{} == True{} : Bool}, none_some(sh,
+        %stays_other(later, mid, swap, hn, e)
+          : {Bool.pick(Maybe<&2, S.Shard>, _, got, None{}) == Some{sh} : Maybe<&2, S.Shard>}
+        hk))
+
+# laws/QuestionsRunWhileIngestWrites.bend: a shard kept by the last look was
+# read of the source the question began with
+def Laws.kept_read(before, later, st, got, sh, hn, hk):
+  +swap = K.Packed.swap(Some{st})
+  +mid = Laws.turned(before, st)
+  kept_read.go(K.Packed.still(Some{mid}, swap), mid, later, swap, got, sh, others_later(before, later, swap, hn),
+    %turned_app(before, later, st) : {K.Packed.kept(got, swap, Some{_}) == Some{sh} : Maybe<&2, S.Shard>}
+    hk, {==})
+
+# laws/QuestionsRunWhileIngestWrites.bend: a shard of a source packed on is kept
+def Laws.kept_on(steps, st, got):
+  %Equal.sym(Bool, K.Packed.still(Some{Laws.after(steps, st)}, K.Packed.swap(Some{st})), True{},
+    Laws.packed_on_same(steps, st))
+    : {Bool.pick(Maybe<&2, S.Shard>, _, got, None{}) == got : Maybe<&2, S.Shard>}
+  {==}
+
 # --- shards that went ---
 
 # laws/QuestionsRunWhileIngestWrites.bend: a read of a shard that is gone failed
@@ -1018,3 +1124,25 @@ def Laws.seen_unranked(late, ps):
 # laws/QuestionsRunWhileIngestWrites.bend: an example
 def Laws.seen_example(u):
   {==}
+
+# --- the code's reading ---
+
+# the tail when hit, and else what is in the file, both ways
+def found_code.if(
+  hit: Bool,
+  +numbered: List<&2, S.Shard>,
+  tail: S.Shard,
+  +n: U32,
+  text: String,
+  h: {S.Shard.of_json(text) == Laws.file(n, numbered) : Maybe<&2, S.Shard>}
+) -> {K.Packed.found.if(hit, tail, text) == Laws.file.if(hit, tail, Laws.file(n, numbered)) : Maybe<&2, S.Shard>}:
+  match hit:
+    case True{}:
+      {==}
+    case False{}:
+      h
+
+# laws/QuestionsRunWhileIngestWrites.bend: the code finds the shard the law
+# says is found
+def Laws.found_code(numbered, tail, n, text, h):
+  found_code.if(K.Packed.is(tail, n), numbered, tail, n, text, h)

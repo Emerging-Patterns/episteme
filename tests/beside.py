@@ -6,8 +6,9 @@ loses records and gets them back, and new ones; two loops ask and one lists
 the sources. No question or list may be refused, and what each gives of a
 source has to be what the store gives when nothing writes it, after the last
 batch packed when it began or after a later one: never a part of a batch,
-and never a source packed again while it was read. A question over a source
-packed again each time it was asked may end with that source's reads failed.
+and never a source packed again while it was read, nor between the readings
+of two of its shards. A question over a source packed again each time it was
+asked may end with that source's reads failed.
 usage: beside.py [rounds]; EPISTEME names the binary (default
 bin/episteme)."""
 import collections, json, os, shutil, subprocess, sys, tempfile, threading
@@ -139,6 +140,42 @@ Reader.first.append(packed_again)
 code, err, got = answer("swap")
 assert code == 0 and [i for i, _ in got["s/one"]] == ["s/one@%d" % i for i in range(4, 10)], \
     "a source packed again while it was read: exit %d, %s, %s" % (code, err, str(got)[:300])
+
+# the same between the readings of two of its shards: the first shard's file
+# gives its text only once the source's directory is another. What is read
+# after it is then of other shards than the reader saw, though that text is
+# not, so it takes a look at the source after the last reading to tell
+shutil.rmtree(WORK.name + "/swap")
+os.mkdir(WORK.name + "/swap")
+shutil.copy(WORK.name + "/still/config.json", WORK.name + "/swap")
+ingest("swap", ([record("s/one", i) for i in range(9)], True))
+shutil.copytree(WORK.name + "/swap", WORK.name + "/after")
+Reader.stores.clear()
+ingest("after", ([{**record("s/one", i), "text": "calm sea " * 150} for i in range(4)] + [record("s/one", i) for i in range(4, 9)], True))
+want = answer("after")
+ONE = "/shards/8000/s%2Fone"
+
+
+def exchanged_between():
+    first = WORK.name + "/swap" + ONE + "/00000001.json"
+    with open(first) as f:
+        text = f.read()
+    os.remove(first)
+    os.mkfifo(first)
+
+    def give():
+        with open(first, "w") as f:  # waits for the question to open it
+            os.rename(WORK.name + "/swap" + ONE, WORK.name + "/before")
+            os.rename(WORK.name + "/after" + ONE, WORK.name + "/swap" + ONE)
+            f.write(text)
+
+    threading.Thread(target=give, daemon=True).start()
+
+
+Reader.first.append(exchanged_between)
+got = answer("swap")
+assert os.path.exists(WORK.name + "/before"), "no question read the first shard's file"
+assert got == want and len(want[2]["s/one"]) == 5, "a source packed again between two readings of it: %s, not %s" % (str(got)[:300], str(want)[:300])
 
 wrong, seen, done = [], collections.Counter(), threading.Event()
 for batch in todo[:3]:

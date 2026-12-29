@@ -83,6 +83,7 @@ import ./proofs/ShardJsonRefusesNonArrayItems.bend as PShardJsonRefusesNonArrayI
 import ./proofs/ShardJsonRoundTrips.bend as PShardJsonRoundTrips
 import ./proofs/ShardLabelsNumberParagraphs.bend as PShardLabelsNumberParagraphs
 import ./proofs/ShardRendersLabelledText.bend as PShardRendersLabelledText
+import ./proofs/ShardsAreReadSideBySide.bend as PShardsAreReadSideBySide
 import ./proofs/ShardsCoverEveryParagraph.bend as PShardsCoverEveryParagraph
 import ./proofs/ShardSourcesSorted.bend as PShardSourcesSorted
 import ./proofs/ShardsGiveBackRecords.bend as PShardsGiveBackRecords
