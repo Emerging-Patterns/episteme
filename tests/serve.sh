@@ -234,6 +234,17 @@ out=$(call show "{\"id\": \"runs/$name/INDEX.md\"}")
 case "$out" in "False	$page next-best "*) ;; *) fail "the tool's show of INDEX.md: $out" ;; esac
 out=$(call show "{\"id\": \"runs/$name/nope.md\"}")
 [ "$out" = "True	no run file runs/$name/nope.md" ] || fail "show of a missing run file: $out"
+# one that is there and does not read is not said to be missing
+"$bin" show "runs/$name" > "$work/page.txt" 2> "$work/err.txt" && fail "show of a run's directory: $(cat "$work/page.txt")"
+grep -q "^episteme: \[Errno 21\] .*/runs/$name'$" "$work/err.txt" || fail "show of a run's directory: $(cat "$work/err.txt")"
+out=$(call show "{\"id\": \"runs/$name\"}")
+case "$out" in "True	[Errno 21] "*"/runs/$name'") ;; *) fail "the tool's show of a run's directory: $out" ;; esac
+chmod 000 "$run/$page"
+if [ ! -r "$run/$page" ]; then
+  out=$(call show "{\"id\": \"runs/$name/$page\"}")
+  case "$out" in "True	[Errno 13] "*"/runs/$name/$page'") ;; *) fail "show of an unreadable run file: $out" ;; esac
+fi
+chmod 644 "$run/$page"
 out=$(call show '{"id": "runs/../config.json"}')
 [ "$out" = "True	no record runs/../config.json" ] || fail "show of a path out of the run files: $out"
 

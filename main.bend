@@ -29,7 +29,8 @@
 # that names a run file (`Cli.run`, laws/ShowReadsRunFiles.bend) is read
 # first: `episteme show runs/<run>/<file>` prints the file at that path under
 # `Store.home()`, a file `ask` wrote there, or refuses with `no run file
-# <arg>` when it cannot be read. That no link under `runs/` leads out of it
+# <arg>` when there is none (`Missing.read`), and with the path and the
+# reason when it cannot be read. That no link under `runs/` leads out of it
 # is assumed: episteme makes none.
 #
 # Why it is trusted: They read the store and run `git`, which no law reaches.
@@ -79,6 +80,7 @@ import ./src/shard.bend as S
 import ./src/excerpt.bend as E
 import ./src/live.bend as L
 import ./src/ids.bend as I
+import ./src/missing.bend as M
 import ./src/packed.bend as K
 import ./src/store.bend as St
 import ./src/ingest.bend as In
@@ -375,20 +377,27 @@ def show.want(wants: List<&2, Cl.Want>, +arg: String) -> IO(Result<&2, &2, Strin
 def show.record(+arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
   show.want(Cl.Cli.wants(arg), arg)
 
-# a run file's text, or the refusal when it was not read
-def show.ran(res: Result<&1, &1, U32 & String, String>, arg: String) -> Result<&2, &2, String, Cl.Shown>:
+# a run file's text, or the refusal: that there is none of that name, or why
+# the one there could not be read (laws/UnreadableIsNotMissing.bend)
+def show.ran(
+  res: Result<&1, &1, U32 & String, Maybe<&1, String>>,
+  path: String,
+  arg: String
+) -> Result<&2, &2, String, Cl.Shown>:
   match res:
-    case Fail{_why}:
+    case Fail{(code, why)}:
+      Fail{Sys.err.os(code, why, path)}
+    case Done{None{}}:
       Fail{"no run file " ++ arg}
-    case Done{text}:
+    case Done{Some{text}}:
       Done{Cl.Shown{text, ""}}
 
 # the run file at a path under the home
 def show.run(path: String, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
   do IO<Result<&2, &2, String, Cl.Shown>>:
-    full : String <- St.Store.path(path)
+    +full : String <- St.Store.path(path)
     res : Result<&1, &1, U32 & String, String> <- Sys.file.read(full)
-    return show.ran(res, arg)
+    return show.ran(M.Missing.read(String, res), full, arg)
 
 # the run file the argument names, else the record
 def show.pick(got: Maybe<&2, String>, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
