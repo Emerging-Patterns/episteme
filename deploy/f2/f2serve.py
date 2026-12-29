@@ -70,11 +70,11 @@ first; and as soon as the time left is seen not to be enough for all (hurry)
 it takes the best of both first. Those still unread WAIT_S seconds after the
 question came stand by their words, as if the device had no room for them.
 At least LEAST are read whatever the time. Whoever asked is told how many
-were not read, and that asking again later reads more. While no question is
-being scored (catch_up), the last question's first, they are then read, or
-their states brought from disk into RAM as far as it has room; a question
-that comes meanwhile waits for the one shard being read. With WAIT_S 0 a
-question waits for every shard.
+were not read. Those are scored for the question afterwards, while no other
+is being scored (catch_up), so that it has its whole answer when it is asked
+again; their states stay in memory only where there is room, and a question
+that comes meanwhile waits for one shard at most. With WAIT_S 0 a question
+waits for every shard.
 
 The ranking fuses two scores of each paragraph: BM25 (k1 1.2, b 0.75,
 lowercase words, light suffix stemming), and the attention score minus the
@@ -631,20 +631,21 @@ class States:
                     tier[k] = ((st, wn), size)
         return out
 
-    def own(self, k, size, keep, among):
-        """whether putting k on the GPU would evict a state one of the runs
-        being scored (among, their numbers) has read: the GPU then holds
-        only those runs' own states, and k is scored from a copy that is not
-        kept, the tiers left as they are"""
-        return (bool(among) and bool(self.gpu) and self.gpu_b + size > CACHE_BYTES
-                and self.used.get(self.victim(self.gpu, keep | {k})) in among)
+    def own(self, k, keep, among):
+        """whether the state that would leave the GPU for k is one that a
+        run being scored (among, their numbers) has read: the GPU then holds
+        only those runs' own states"""
+        return bool(among) and bool(self.gpu) and self.used.get(self.victim(self.gpu, keep | {k})) in among
 
     def get(self, k, shard, keep=frozenset(), loading=None, run=None, pool=None, among=None):
         """k's state on the GPU and its null; eviction spares the keys in
         keep (those the runs being scored read later) while any other state
         is resident. loading is a prefetch of k, if one was started; run
         numbers the run that asks, among the runs being scored with it
-        (itself when not said)"""
+        (itself when not said). With no run it is read for a question that
+        has its answer (catch_up), and no state leaves memory for it. A
+        state the GPU has no place for is scored from a copy that is not
+        kept there (passing)"""
         among = among if among is not None else frozenset() if run is None else frozenset((run,))
         if k in self.gpu:
             self.gpu.move_to_end(k)
@@ -665,49 +666,42 @@ class States:
                     have = self.load(k) + (None, False)
         except (OSError, ValueError):
             have = None
-        if have is not None:
-            blob, null, ticket, had = have
-            if k in self.ram:
-                self.ram.move_to_end(k)
-            size = model.unpacked(blob)
-            passing = self.own(k, size, keep, among)
-            staged = [ticket]  # spent by the first try, whatever comes of it
+        new = have is None
+        if new:
+            have = roomy(lambda: model.prefill(shard)), self.try_null(k), None, False
+        blob, null, ticket, had = have
+        if k in self.ram:
+            self.ram.move_to_end(k)
+        size = model.unpacked(blob)
+        passing = self.gpu_b + size > CACHE_BYTES and (run is None or not new and self.own(k, keep, among))
+        staged = [ticket]  # spent by the first try, whatever comes of it
 
-            def unpacked():
-                sent = staged.pop() if staged else None
-                return model.take(sent, blob, kept=not passing) if sent is not None else model.unpack(blob, kept=not passing)
-            there = roomy(unpacked)
-            # A word null remade under a new F2_TAIL (or missing after rewarm used
-            # the state's "N/A") is not scored here: the pass collects them and
-            # remakes a BATCH at a time (wordnulls), so a cold ask does not run
-            # one null pass and one fsync a shard under the GPU lock. RAM keeps
-            # None for it, the GPU's tier the "N/A" score that stands in
-            st = (there, null)
-            if null is None:
-                st = (there, model.null(blob))
-                if WORDNULLS > 0:
-                    PENDING_WN.append((k,) + st)
-            self.n["ram" if had else "disk"] += 1
-            if passing:
-                if RAM_BYTES > 0 and k not in self.ram:  # into RAM as a state leaving the GPU would go: over what the run does not read later
-                    self.put_ram(k, (blob, null), len(blob), keep)
-                return st
-            self.spare(k, (blob, null), len(blob))
-        else:
-            blob = roomy(lambda: model.prefill(shard))
-            there = roomy(lambda: model.unpack(blob))
-            na = roomy(lambda: model.scores(there, "N/A"))
-            model.null(blob, na)
-            null = self.try_null(k)
-            if null is None and WORDNULLS > 0:
-                PENDING_WN.append((k, there, na))
-            st, size = (there, null if null is not None else na), there.size
-            self.n["prefill"] += 1
+        def unpacked():
+            sent = staged.pop() if staged else None
+            return model.take(sent, blob, kept=not passing) if sent is not None else model.unpack(blob, kept=not passing)
+        there = roomy(unpacked)
+        if new:
+            model.null(blob, roomy(lambda: model.scores(there, "N/A")))
             self.slots.acquire()
             self.writer.apply_async(self.save, (k, blob))
+        # A word null remade under a new F2_TAIL (or missing after rewarm used
+        # the state's "N/A") is not scored here: the pass collects them and
+        # remakes a BATCH at a time (wordnulls), so a cold ask does not run
+        # one null pass and one fsync a shard under the GPU lock. RAM keeps
+        # None for it, the GPU's tier the "N/A" score that stands in
+        st = (there, null)
+        if null is None:
+            st = (there, model.null(blob))
+            if WORDNULLS > 0:
+                PENDING_WN.append((k,) + st)
+        self.n["prefill" if new else "ram" if had else "disk"] += 1
+        if passing and run is not None and RAM_BYTES > 0 and k not in self.ram:  # into RAM as a state leaving the GPU would go: over what the run does not read later
+            self.put_ram(k, (blob, null), len(blob), keep)
+        else:
             self.spare(k, (blob, null), len(blob))
-        self.put_gpu(k, st, size, keep)
-        self.used[k] = run
+        if not passing:
+            self.put_gpu(k, st, size, keep)
+            self.used[k] = run
         return st
 
 
@@ -931,7 +925,7 @@ def stop(*_):
 
 SERIAL = itertools.count()  # a number for each run
 ASKING = {}  # run number -> a run whose shards are being scored
-LEFT = collections.OrderedDict()  # shard keys -> the run that left some of them unread when its time was up, for the LEFT_MAX sets asked about last
+LEFT = collections.OrderedDict()  # (question, shard keys) -> the run that left some of them unread when its time was up, for the LEFT_MAX asked last
 LEFT_MAX = 8
 STAGED = {}  # shard key -> its state on the way to the GPU (States.prefetch), for the pass that reads it first
 LOTS = collections.OrderedDict()  # shard keys -> the Lot of those shards, for the LOTS_MAX sets asked about last
@@ -1098,7 +1092,7 @@ class Run:
 
     def leave(self):
         """the shards still not in memory done without their attention
-        scores, and left for catch_up to read as this run would have"""
+        scores, and left for catch_up to score"""
         rest = copy.copy(self)
         rest.need = {k: self.need.pop(k) for k in self.order if k in self.need and not STATES.near(k)}
         if not rest.need:
@@ -1106,11 +1100,11 @@ class Run:
         for i in itertools.chain(*rest.need.values()):
             self.got[i] = None
             self.came["late"] += 1
-        rest.got, rest.came, rest.until, rest.ahead = {}, collections.Counter(), math.inf, len(self.order)
+        rest.got, rest.came = {}, collections.Counter()
         if not LEFT:
             threading.Thread(target=catch_up, daemon=True).start()
-        LEFT[tuple(self.keys)] = rest
-        LEFT.move_to_end(tuple(self.keys))
+        LEFT[(self.q, tuple(self.keys))] = rest
+        LEFT.move_to_end((self.q, tuple(self.keys)))
         if len(LEFT) > LEFT_MAX:
             LEFT.popitem(last=False)
 
@@ -1120,8 +1114,10 @@ class Run:
         the pass being made has in hand already. A run's place in its order
         lags while other runs lead the passes they share, and a state scored
         in passing is never among the GPU's, so a run that leads again would
-        else stage what its pass has just unpacked, for nobody to take"""
-        while len(STAGED) < AHEAD and self.ahead < len(self.order):
+        else stage what its pass has just unpacked, for nobody to take. For
+        a run left to catch_up it is one, so that a question that comes has
+        one read to wait for"""
+        while len(STAGED) < (AHEAD if self.serial in ASKING else 1) and self.ahead < len(self.order):
             k = self.order[self.ahead]
             self.ahead += 1
             if (k in self.need and k not in taken and k not in STAGED and k not in STATES.gpu
@@ -1137,11 +1133,13 @@ class Run:
         given its scores as if it had scored the shard itself. Reading a
         shard without a state takes as long as many passes over others, so
         a pass that has read one takes no other when another run waits or
-        this one's time is up"""
+        this one's time is up. A run left to catch_up is scored with the
+        others left"""
         mine = (k for k in self.order if k in self.need)
         first = next(mine)
         runs, qs = [self], [self.q]
-        for r in ASKING.values():
+        asked = self.serial in ASKING
+        for r in (ASKING if asked else LEFT).values():
             if r is not self and first in r.need and (r.q in qs or model.together(qs + [r.q]) <= PASS):
                 runs.append(r)
                 if r.q not in qs:
@@ -1159,7 +1157,7 @@ class Run:
             if batch and (where == "prefill" and WANT[0] > 1 or where in ("prefill", "disk") and self.late()):
                 break
             try:
-                state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial, self.pool, among)
+                state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial if asked else None, self.pool, among)
             except f2pass.NoRoom:
                 self.full(k, runs)
                 continue
@@ -1239,35 +1237,36 @@ class Run:
 
 
 def catch_up():
-    """the shards that runs left unread, read while no run is being scored,
-    the last question's first; ends when none is left. Those with a state on
-    disk come first: it is brought into RAM as far as there is room, and no
-    state leaves memory for it (rewarm). The others are read as their question would
-    have, within the same tiers, and scored for it. One the device has no
-    room for is not tried again (Run.full), and a run whose reading fails is
-    dropped"""
+    """the shards that runs left unread, scored for their questions while no
+    run is being scored, the last question's first, so that a question asked
+    again has the answer it would have had with no limit; ends when none is
+    left. A state stays in memory only where there is room. One the device
+    has no room for is not tried again (Run.full), and a run whose scoring
+    fails is dropped"""
     while True:
         while BUSY[0] > 0:
             time.sleep(0.05)
         with Turn():
-            keys, run = next(reversed(LEFT.items()))
-            run.need = {k: at for k, at in run.need.items() if not STATES.near(k)}
-            held = next((k for k in run.need if STATES.kept(k)), None)
+            asked, run = next(reversed(LEFT.items()))
+            run.need = {k: at for k, at in run.need.items() if (k, run.q, run.many) not in SCORES}  # it may have been asked again
+            if not run.need:
+                del LEFT[asked]
+                if not LEFT:
+                    return
+                continue
+            run.ahead = 0
+            run.stage()
+            coming = list(STAGED.values())
+        for state in coming:  # read with no lock held: a question that comes now does not wait for it
+            state.wait()
+        if BUSY[0] > 0:
+            continue
+        with Turn():
             try:
-                if held:
-                    del run.need[held]
-                elif run.need:
-                    run.turn()
+                run.turn()
             except Exception:
                 traceback.print_exc()
                 run.need = {}
-            if not run.need:
-                del LEFT[keys]
-            done = not LEFT
-        if held:
-            rewarm([held])
-        if done:
-            return
 
 
 STATES = States()
@@ -1367,7 +1366,7 @@ class Handler(BaseHTTPRequestHandler):
                 n, came, reads = notice(req["question"], req["shards"], frozenset(req.get("authors") or ()),
                                         float(req["depth"]) if req.get("depth") else None, req.get("since"))
                 why = {"words": "the reader's device had no room to read them",
-                       "late": "reading them would have taken too long. Asking again later reads more of them"}
+                       "late": "reading them would have taken too long. The reader goes on with them now, and the same question asked again later counts them in"}
                 note = "; ".join("%d of the run's %d shards ranked by their words alone: %s" % (came[k], n, why[k]) for k in why if k in came)
                 return self.send(200, {"shards": n, "ms": round((time.time() - t) * 1000), "states": came,
                                        "ranked": n > 0, **({"reads": reads} if n else {}), **({"note": note} if note else {})})
