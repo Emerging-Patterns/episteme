@@ -38,6 +38,7 @@ import ./proofs/InputIsComparedByNotes.bend as PInputIsComparedByNotes
 import ./proofs/LeadingBlankLinesDropped.bend as PLeadingBlankLinesDropped
 import ./proofs/LiveKeepsLastVersion.bend as PLiveKeepsLastVersion
 import ./proofs/LongParaLineIsNoRecord.bend as PLongParaLineIsNoRecord
+import ./proofs/LostNotesAreWrittenAgain.bend as PLostNotesAreWrittenAgain
 import ./proofs/MakeNeedsAParagraph.bend as PMakeNeedsAParagraph
 import ./proofs/MedianAndMax.bend as PMedianAndMax
 import ./proofs/MedianAndMaxOfTimes.bend as PMedianAndMaxOfTimes

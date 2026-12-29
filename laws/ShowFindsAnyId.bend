@@ -28,7 +28,8 @@
 # is behind. Without notes, or without the id's shelf when there are notes on
 # the shelves, no batch is taken as noted and the log is read
 # (`lost_notes_read_the_log`): a file of notes cut short is none
-# (`cut_example`). The notes hold nothing that is not in the log, whose
+# (`cut_example`). The next ingest writes such notes again
+# (laws/LostNotesAreWrittenAgain.bend). The notes hold nothing that is not in the log, whose
 # batches are never changed, and `ingest --reshard` writes them all again.
 #
 # Trusted, not proved: src/store.bend reads and writes a batch's lines as

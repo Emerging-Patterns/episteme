@@ -92,6 +92,9 @@
 # and then `ids/noted` without them: cut short between, the next one puts
 # them there again, and a note that is there twice says nothing new. A shelf
 # written before there were notes on the shelves is written over.
+# `Store.ids.mend` reads the last bytes of each shelf and removes `ids/noted`
+# when one is lost or cut short, so that all are noted again
+# (laws/LostNotesAreWrittenAgain.bend).
 # `Store.find(id)` reads `ids/noted` and then the id's shelf, and the log's
 # batches as `Ids.asks` lists them, the last first (laws/ShowFindsAnyId.bend): a
 # line at its byte with `File.read_at`, or a batch line by line, of which
@@ -1075,6 +1078,75 @@ def Store.ids.remove() -> IO(Unit):
   do IO<Unit>:
     dir : String <- Store.ids()
     Store.remove(dir ++ "/noted")
+
+# the last bytes read of a file, "" when they were not
+def Store.end.got(pair: File & Result<&1, &1, U32 & String, List<&2, U32>>) -> IO(String):
+  match pair:
+    case (file, res):
+      do IO<String>:
+        File.close(file)
+        return I.Ids.chars(Result.default(&1, &1, U32 & String, List<&2, U32>, res, []))
+
+# the last characters of a file of a size, as many as `Ids.end` has
+def Store.end.sized(pair: File & Result<&1, &1, U32 & String, U32>) -> IO(String):
+  match pair:
+    case (file, res):
+      +size = U32.from_nat(String.length(I.Ids.end()))
+      do IO<String>:
+        got : File & Result<&1, &1, U32 & String, List<&2, U32>> <- File.read_at(file,
+          U32.sub(Result.default(&1, &1, U32 & String, U32, res, 0), size), size)
+        Store.end.got(got)
+
+# what an opened file ends with, "" when it was not opened
+def Store.end.opened(res: Result<&1, &1, U32 & String, File>) -> IO(String):
+  match res:
+    case Fail{_err}:
+      IO.pure(String, "")
+    case Done{file}:
+      do IO<String>:
+        sized : File & Result<&1, &1, U32 & String, U32> <- File.size(file)
+        Store.end.sized(sized)
+
+# what each of the last count shelves ends with
+def Store.ends(count: Nat, +dir: String) -> IO(List<&2, String>):
+  match count:
+    case 0n:
+      IO.pure(List<&2, String>, [])
+    case 1n+rest:
+      +on = rest
+      do IO<List<&2, String>>:
+        res : Result<&1, &1, U32 & String, File> <- File.open(dir ++ "/" ++ U32.show(U32.from_nat(on)), "r")
+        end : String <- Store.end.opened(res)
+        more : List<&2, String> <- Store.ends(on, dir)
+        return end <> more
+
+# the notes given up when a shelf is lost, said on stderr
+def Store.ids.mend.if(lost: Bool) -> IO(Unit):
+  match lost:
+    case False{}:
+      IO.pure(Unit, Unit{})
+    case True{}:
+      do IO<Unit>:
+        IO.print_err("episteme: a file under ids/ is lost or cut short, all of them are written again")
+        Store.ids.remove()
+
+# the shelves looked at when an index says there are notes on them
+def Store.ids.mend.on(ix: I.Index) -> IO(Unit):
+  match ix:
+    case I.Index{_covered, False{}, _notes}:
+      IO.pure(Unit, Unit{})
+    case I.Index{_covered, True{}, _notes}:
+      do IO<Unit>:
+        dir : String <- Store.ids()
+        ends : List<&2, String> <- Store.ends(I.Ids.shelves(), dir)
+        Store.ids.mend.if(I.Ids.lost(ends))
+
+# the notes given up when one of their shelves is lost, so that noting the
+# log goes on from its first batch (laws/LostNotesAreWrittenAgain.bend)
+def Store.ids.mend() -> IO(Unit):
+  do IO<Unit>:
+    ix : I.Index <- Store.ids.index()
+    Store.ids.mend.on(ix)
 
 # the last record with the id among a batch's lines from an open file on,
 # one line in memory at a time, lead what a line with the id opens with

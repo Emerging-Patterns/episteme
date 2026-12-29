@@ -85,6 +85,7 @@ import ./laws/InputIsComparedByNotes.bend as InputIsComparedByNotes
 import ./laws/LeadingBlankLinesDropped.bend as LeadingBlankLinesDropped
 import ./laws/LiveKeepsLastVersion.bend as LiveKeepsLastVersion
 import ./laws/LongParaLineIsNoRecord.bend as LongParaLineIsNoRecord
+import ./laws/LostNotesAreWrittenAgain.bend as LostNotesAreWrittenAgain
 import ./laws/MakeNeedsAParagraph.bend as MakeNeedsAParagraph
 import ./laws/MedianAndMax.bend as MedianAndMax
 import ./laws/MedianAndMaxOfTimes.bend as MedianAndMaxOfTimes

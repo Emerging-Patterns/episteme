@@ -8,7 +8,8 @@
 # noted first, and `show` opens that file and the one shelf an id can be on.
 # An ingest of records looks up all its ids in one pass over the shelves they
 # are on, and reads a line of the log for those that have one, not the shards
-# of their sources (laws/InputIsComparedByNotes.bend).
+# of their sources (laws/InputIsComparedByNotes.bend). An ingest that finds a
+# shelf lost writes all the notes again (laws/LostNotesAreWrittenAgain.bend).
 # A note says where to look and never what is there: what is read at its
 # place is taken only when it is a record of the id, and ids that share a
 # number cost a look more. Pure: no IO; src/store.bend reads and writes the
@@ -137,6 +138,26 @@ def Ids.text(notes: List<&2, Note>, old: String) -> String:
 # what a file of notes ends with: one cut short does not
 def Ids.end() -> String:
   "end\n"
+
+# whether what a file of notes ends with, its last four characters, is that
+def Ids.whole(end: String) -> Bool:
+  String.eq(end, Ids.end())
+
+# whether one of the shelves is not whole, by what each ends with
+def Ids.lost(ends: List<&2, String>) -> Bool:
+  match ends:
+    case Nil{}:
+      False{}
+    case Con{end, rest}:
+      Bool.or(Bool.not(Ids.whole(end)), Ids.lost(rest))
+
+# the characters that bytes are one by one: a file of notes has no others
+def Ids.chars(bytes: List<&2, U32>) -> String:
+  match bytes:
+    case Nil{}:
+      ""
+    case Con{byte, rest}:
+      SCon{Chr{byte}, Ids.chars(rest)}
 
 # the note three numbers are ahead of rest, or none
 def Ids.read.note(

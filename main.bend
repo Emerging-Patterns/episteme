@@ -471,8 +471,8 @@ def ingest.pick(records: Maybe<&2, Shake.Matched>) -> IO(Unit):
     case None{}:
       IO.pure(Unit, Unit{})
 
-# a reshard; else the shards caught up with the log, then the records
-# input
+# a reshard; else the notes given up if some were lost, the shards and the
+# notes caught up with the log, then the records input
 def ingest.locked(reshard: Bool, +found: Shake.Matched) -> IO(Unit):
   match reshard:
     case True{}:
@@ -481,6 +481,7 @@ def ingest.locked(reshard: Bool, +found: Shake.Matched) -> IO(Unit):
         IO.print("reshard: " ++ U32.show(n) ++ " shards")
     case False{}:
       do IO<Unit>:
+        St.Store.ids.mend()
         In.Ingest.caught(True{})
         ingest.pick(Shake.sub_of(found, "records"))
 
