@@ -1,19 +1,21 @@
 # episteme: primary-source Q&A over raw records, in Bend 2
 #
-# Trusted, not proved: `episteme sources` stops as `Store.ready` does when the
-# shards are behind the log (src/ingest.bend), else prints the line `source
-# records paragraphs shards`, then one line per source of the shards of the
-# configured size, in source order: its records (items holding their record's
+# Trusted, not proved: `episteme sources` stops as `Store.ready` says when
+# nothing of the log is packed at the configured shard size
+# (src/ingest.bend), else prints the line `source
+# records paragraphs shards`, then one line per source of the shards of that
+# size, in source order, and on stderr how many log batches they do not hold
+# yet, if any (`Packed.left`, laws/QuestionsRunWhileIngestWrites.bend): its records (items holding their record's
 # paragraph 1), its paragraphs (the items' paragraphs) and the shards whose
 # `sources` hold it. `episteme show <id>[#<n>]` prints the current record of
 # the log with the id, `Live.find` (laws/LiveKeepsLastVersion.bend): the last
 # record with it, and none when that one is a removal (the text after the
 # last `#` is a paragraph number when it reads as one). When the id names a
-# source (`Live.source`) whose directory of shards of the configured size
-# holds files, and the shards are not behind the log, it reads only that
-# directory's shards and takes `Live.pick` of the records they hold, which
+# source (`Live.source`) that has shards of the configured size, it reads
+# only those and the log's batches they do not hold yet, and takes
+# `Live.latest` of their records, which
 # is the same record (laws/ShowReadsOneSource.bend); otherwise it reads the
-# whole log as `Excerpt.render` writes one excerpt, with all its
+# whole log. It prints the record as `Excerpt.render` writes one excerpt, with all its
 # paragraphs or paragraph `n`; then, for a `ptr` of `file:<path>:<line>`, that
 # line of the file, and for `git:<repo>@<hash>`, what `git --no-lazy-fetch -C
 # <repo> show --stat --patch --end-of-options <hash>` prints. Commands run
@@ -25,8 +27,8 @@
 # is assumed: episteme makes none.
 #
 # Why it is trusted: They read the store and run `git`, which no law reaches.
-# `tests/smoke.sh` checks both on the fixture, and `sources` refusing when the
-# shards are behind the log.
+# `tests/smoke.sh` checks both on the fixture, and `sources` answering while
+# the log is ahead of the shards and refusing when nothing is packed.
 #
 # Trusted, not proved: `episteme serve [--host H] [--port P]` (default
 # 127.0.0.1:18113) serves the tools `ask`, `show` and `sources` as MCP over
@@ -36,8 +38,8 @@
 # `Ask.answer`, whose text is what `ask` prints, with the run files'
 # `INDEX.md` after `Read.more`'s line when the run is not whole; `show` and
 # `sources` run `show.text` and `sources.text`, the functions their commands
-# print. A refusal the command would stop with (no
-# filter, no question, a malformed since, shards behind the log, no healthy
+# print, what those put on stderr after it. A refusal the command would stop with (no
+# filter, no question, a malformed since, nothing packed, no healthy
 # reader, no such record) is a tool result with isError, and the server goes
 # on; a show without an id is refused as invalid params. A store too broken
 # to read (Store.die) still stops the process.
@@ -51,6 +53,7 @@ import ./src/record.bend as R
 import ./src/shard.bend as S
 import ./src/excerpt.bend as E
 import ./src/live.bend as L
+import ./src/packed.bend as K
 import ./src/store.bend as St
 import ./src/ingest.bend as In
 import ./src/conn/records.bend as Recs
@@ -75,44 +78,31 @@ def stat.lights(ls: List<&2, St.Light>, sts: List<&2, Cl.Stat>) -> List<&2, Cl.S
       sts
     case Con{light, rest}:
       match light:
-        case St.Light{shard, sized, _path, _last, recs}:
-          stat.lights(rest, Cl.Cli.stat.light(sized, shard, recs, sts))
+        case St.Light{shard, paras, _dir, _swap, _last, recs}:
+          stat.lights(rest, Cl.Cli.stat.light(Some{paras}, shard, recs, sts))
 
-# the table of sources when the shards are not behind the log, else the
-# refusal. The lights come in source order, and a count goes to its source's
-# place from the front of the table: counted last first, each is at the front.
-def sources.of(behind: Maybe<&2, String>, +cap: U32) -> IO(Result<&2, &2, String, String>):
-  match behind:
-    case Some{why}:
-      IO.pure(Result<&2, &2, String, String>, Fail{why})
-    case None{}:
-      do IO<Result<&2, &2, String, String>>:
+# the table of sources, and the line saying what is not packed yet, or the
+# refusal when nothing is. The lights come in source order, and a count goes
+# to its source's place from the front of the table: counted last first, each
+# is at the front.
+def sources.of(ready: Result<&2, &2, String, U32>, +cap: U32) -> IO(Result<&2, &2, String, Cl.Shown>):
+  match ready:
+    case Fail{why}:
+      IO.pure(Result<&2, &2, String, Cl.Shown>, Fail{why})
+    case Done{+left}:
+      do IO<Result<&2, &2, String, Cl.Shown>>:
         ls : List<&2, St.Light> <- St.Store.light(cap, St.Store.every())
-        return Done{"source records paragraphs shards\n" ++ Cl.Cli.stat.lines(
-          stat.lights(List.reverse(&2, St.Light, ls), []))}
+        return Done{Cl.Shown{"source records paragraphs shards\n" ++ Cl.Cli.stat.lines(
+          stat.lights(List.reverse(&2, St.Light, ls), [])), K.Packed.left(left)}}
 
-# each source with its records, paragraphs and shards, or the refusal when
-# the shards are behind the log
-def sources.text() -> IO(Result<&2, &2, String, String>):
-  do IO<Result<&2, &2, String, String>>:
+# each source with its records, paragraphs and shards, and what of the log
+# is not packed yet; or the refusal when nothing of it is
+def sources.text() -> IO(Result<&2, &2, String, Cl.Shown>):
+  do IO<Result<&2, &2, String, Cl.Shown>>:
     cfg : St.Config <- St.Store.config()
     +cap : U32 <- St.Store.cap(cfg)
-    behind : Maybe<&2, String> <- St.Store.behind(cap)
-    sources.of(behind, cap)
-
-# the text, or stop with the refusal
-def written(res: Result<&2, &2, String, String>) -> IO(Unit):  # noqa: L001 IO: prints or stops
-  match res:
-    case Fail{why}:
-      St.Store.die(Unit, why)
-    case Done{text}:
-      IO.write(text)
-
-# print each source with its records, paragraphs and shards
-def run.sources() -> IO(Unit):
-  do IO<Unit>:
-    res : Result<&2, &2, String, String> <- sources.text()
-    written(res)
+    ready : Result<&2, &2, String, U32> <- St.Store.ready(cap)
+    sources.of(ready, cap)
 
 # the line at a 1-based number, or ""
 def line.at(lines: List<&2, String>, num: Nat) -> String:
@@ -210,33 +200,30 @@ def show.log(+id: String) -> IO(Maybe<&2, R.Record>):
     log : List<&2, R.Record> <- St.Store.log()
     return L.Live.find(id, log)
 
-# the record with the id among those a source directory's shards hold, or
-# the log's when the directory holds nothing
-def show.dir(empty: Bool, +dir: String, +id: String) -> IO(Maybe<&2, R.Record>):
-  match empty:
-    case True{}:
+# the record with the id among those a source's shards hold and the ones
+# of the log's batches not packed yet, or the whole log's when the source
+# has no shards
+def show.held(+ss: List<&2, S.Shard>, waiting: List<&2, R.Record>, +id: String) -> IO(Maybe<&2, R.Record>):
+  match ss:
+    case Nil{}:
       show.log(id)
-    case False{}:
-      do IO<Maybe<&2, R.Record>>:
-        ss : List<&2, S.Shard> <- St.Store.shards.in(dir)
-        return L.Live.pick(id, L.Live.held(ss))
+    case Con{sh, rest}:
+      IO.pure(Maybe<&2, R.Record>, L.Live.latest(id, waiting, L.Live.held(sh <> rest)))
 
 # the current record with the id: from the shards of the source it names
-# when it names one and the shards are not behind the log, else from the log
-def show.lookup(
-  behind: Maybe<&2, String>,
-  src: Maybe<&2, String>,
-  +cap: U32,
-  +id: String
-) -> IO(Maybe<&2, R.Record>):
-  match behind src:
-    case None{} Some{named}:
-      do IO<Maybe<&2, R.Record>>:
-        +dir : String <- St.Store.src(cap, named)
-        names : List<&2, String> <- St.Store.names(dir)
-        show.dir(List.is_empty(&2, String, names), dir, id)
-    case _ _:
+# when it names one, and the log's batches not packed yet, else from the log
+def show.lookup(src: Maybe<&2, String>, +cap: U32, +id: String) -> IO(Maybe<&2, R.Record>):
+  match src:
+    case None{}:
       show.log(id)
+    case Some{named}:
+      do IO<Maybe<&2, R.Record>>:
+        +mark : U32 <- St.Store.mark(cap)
+        left : U32 <- St.Store.left(mark)
+        waiting : List<&2, R.Record> <- St.Store.waiting(U32.to_nat(left), U32.inc(mark))
+        dir : String <- St.Store.src(cap, named)
+        ss : List<&2, S.Shard> <- St.Store.held(dir)
+        show.held(ss, waiting, id)
 
 # the record or paragraph a Want names
 def show.want(wt: Cl.Want, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
@@ -244,9 +231,8 @@ def show.want(wt: Cl.Want, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>)
     case Cl.Want{+id, num}:
       do IO<Result<&2, &2, String, Cl.Shown>>:
         cfg : St.Config <- St.Store.config()
-        +cap : U32 <- St.Store.cap(cfg)
-        behind : Maybe<&2, String> <- St.Store.behind(cap)
-        got : Maybe<&2, R.Record> <- show.lookup(behind, L.Live.source(id), cap, id)
+        cap : U32 <- St.Store.cap(cfg)
+        got : Maybe<&2, R.Record> <- show.lookup(L.Live.source(id), cap, id)
         show.found(got, num, arg)
 
 # a record, or one paragraph of it, and what its pointer points at; or the
@@ -286,7 +272,7 @@ def show.text(+arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
 def show.err(+err: String) -> IO(Unit):
   Bool.pick(IO(Unit), String.is_empty(err), IO.pure(Unit, Unit{}), IO.print_err(err))
 
-# print a show, or stop with its refusal
+# print a text and what goes to stderr, or stop with the refusal
 def show.out(res: Result<&2, &2, String, Cl.Shown>) -> IO(Unit):
   match res:
     case Fail{why}:
@@ -295,6 +281,12 @@ def show.out(res: Result<&2, &2, String, Cl.Shown>) -> IO(Unit):
       do IO<Unit>:
         IO.write(out)
         show.err(err)
+
+# print each source with its records, paragraphs and shards
+def run.sources() -> IO(Unit):
+  do IO<Unit>:
+    res : Result<&2, &2, String, Cl.Shown> <- sources.text()
+    show.out(res)
 
 # print a record, or one paragraph of it
 def show(+arg: String) -> IO(Unit):  # noqa: L001 IO command: reads the log and the pointed-at file or repo
@@ -352,7 +344,7 @@ def serve.ask(query: Result<&2, &2, String, T.Query>) -> IO(Rpc.Out):
         res : Result<&2, &2, String, String> <- A.Ask.answer(filter, since, who, question, depth)
         return serve.result(res)
 
-# a show as one text: its output, then what went to stderr
+# a show or the sources as one text: the output, then what goes to stderr
 def serve.shown(res: Result<&2, &2, String, Cl.Shown>) -> Rpc.Out:
   match res:
     case Fail{why}:
@@ -373,8 +365,8 @@ def serve.show(id: Maybe<&2, String>) -> IO(Rpc.Out):
 # a sources call
 def serve.sources() -> IO(Rpc.Out):
   do IO<Rpc.Out>:
-    res : Result<&2, &2, String, String> <- sources.text()
-    return serve.result(res)
+    res : Result<&2, &2, String, Cl.Shown> <- sources.text()
+    return serve.shown(res)
 
 # a tool call by name; ezmcp calls only the tools the table names
 def serve.tool.if(ask: Bool, shw: Bool, +args: Value.Json) -> IO(Rpc.Out):

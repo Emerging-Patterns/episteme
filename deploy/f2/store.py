@@ -33,7 +33,7 @@ def sources():
 
 
 def render(d, path):
-    """a shard as {"path", "text", "spans", "authors"}: the text Shard.render
+    """a shard as {"path", "n", "text", "spans", "authors"}: the text Shard.render
     writes, for each paragraph p<i+1> its (start, end) in the text and its own
     length, and the author of its record"""
     parts, spans, authors, at = [], [], [], 0
@@ -49,7 +49,7 @@ def render(d, path):
             s += "\n"
         parts.append(s)
         at += len(s)
-    return {"path": path, "text": "".join(parts), "spans": spans, "authors": authors}
+    return {"path": path, "n": d["n"], "text": "".join(parts), "spans": spans, "authors": authors}
 
 
 def read(path):
@@ -76,7 +76,9 @@ class Store:
         self.kept = collections.OrderedDict()  # path -> ((size, time of change), the shard as read)
 
     def shard(self, source, n):
-        """the source's shard numbered n (its frozen <n>.json, else its open tail)"""
+        """the source's shard numbered n (its frozen <n>.json, else its open
+        tail while that has the number; a tail frozen between the two looks is
+        in <n>.json by then, and the new tail is another shard)"""
         got = self.held(source, n) if self.root else None
         if got is None:
             self.root = shard_dir()
@@ -85,7 +87,7 @@ class Store:
 
     def held(self, source, n):
         d = "%s/%s/" % (self.root, source_dir(source))
-        for name in ("%08d.json" % n, "tail.json"):
+        for name in ("%08d.json" % n, "tail.json", "%08d.json" % n):
             try:
                 st = os.stat(d + name)
             except OSError:
@@ -96,7 +98,8 @@ class Store:
                 while len(self.kept) > KEPT:
                     self.kept.popitem(last=False)
             self.kept.move_to_end(d + name)
-            return self.kept[d + name][1]
+            if self.kept[d + name][1]["n"] == n:
+                return self.kept[d + name][1]
         return None
 
 

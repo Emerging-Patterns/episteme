@@ -60,4 +60,4 @@ Exit 2 with `skipping <url>: ...` means no reader is up. Tell the user rather th
 
 ## Keeping it fresh
 
-Records come in as JSON lines: `episteme ingest records <file|-> [--complete]`, run by whatever feeds each source. Reads never write: when the shards are behind the log, `ask` and `sources` exit 1 and say to run `episteme ingest`, which packs them. One ingest runs at a time: it holds `$EPISTEME_HOME/lock`, and a second one exits 75 naming it (try again later); remove the lock by hand only when no ingest is running.
+Records come in as JSON lines: `episteme ingest records <file|-> [--complete]`, run by whatever feeds each source. Reads never write, and run while an ingest does: `ask` and `sources` answer from what is packed and end with a line saying how many log batches are not packed yet, whose records may be missing (no such line, nothing missing). They exit 1 and say to run `episteme ingest` only when nothing is packed. One ingest runs at a time: it holds `$EPISTEME_HOME/lock`, and a second one exits 75 naming it (try again later); remove the lock by hand only when no ingest is running.

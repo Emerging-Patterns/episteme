@@ -11,8 +11,8 @@
 # offsets restart at 0, so one span hits nearly every record; use a harness
 # that matches exact offsets, or wait for eval-41). For each question, in
 # order, it runs `Ask.gather`, the path `episteme ask` runs (src/ask.bend: the
-# config, `Store.ready`, so a log ahead of the shards stops the eval with
-# exit 1 at its first question, the shards the filter hits, `Pool.run`,
+# config, `Store.ready`, so a log of which nothing is packed stops the eval
+# with exit 1 at its first question, the shards the filter hits, `Pool.run`,
 # `Read.ordered`, `Excerpt.resolve` and `Excerpt.merge`) in process,
 # delivering nothing, and makes the question's row: `Score.hits` of its gold,
 # `Score.chars` of the merged excerpts, the unknown labels, the count of
@@ -208,7 +208,7 @@ def Eval.told(row: Sc.Row) -> IO(Sc.Row):
 # a question's row from its run and its wall time, with a progress line
 def Eval.scored(id: String, gold: List<&2, E.Gold>, got: A.Got, ms: Nat) -> IO(Sc.Row):
   match got:
-    case A.Got{xs, rs, _names, unknown, _all, _whole, _pages}:
+    case A.Got{xs, rs, _names, unknown, _all, _whole, _pages, _left}:
       Eval.told(Sc.Score.row(id, gold, xs, rs, unknown, ms))
 
 # one question through ask's path, scored

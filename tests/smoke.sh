@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # The IO shell end to end on synthetic records given as JSON lines: ingest,
 # shards split by source, sources, show, a run with nothing new, a crash
-# between the batch and the shards (reads refuse, a bare ingest packs), a
-# crash between a source's shards and the covered mark, a lost tail, a
+# between the batch and the shards (reads go on and say so, a bare ingest
+# packs), a crash at every step of writing a source's shards, new, grown or
+# packed again (reads give the shards of before the batch or of after it,
+# and the next ingest gives those of after it), a
+# crash between a source's shards and the covered mark, a store of which
+# nothing is packed, a lost tail, a
 # stale shard size, a crash in the middle of a run, the ingest lock (a
 # second ingest refused, the lock removed after a failed one), ask (with
 # and without --since), its telemetry line and eval without readers, and
@@ -77,6 +81,42 @@ fresh() {
   one_source "$1" "$2"
 }
 
+waiting='^1 log batch is not packed yet, and what it holds may be missing here: an ingest is packing it, or run episteme ingest$'
+
+# an ingest cut short at any step of writing the shards of the source whose
+# directory is $2: the files of $work/after put into $work/before one after
+# the other, as an ingest writes them, the tail after the frozen shards and
+# sizes last. At each step the sources and the record $3 (nothing when "")
+# are those of before or of after, and the next ingest gives the shards of
+# after
+cut_short() {
+  local what=$1 dir=$2 id=$3 f
+  rm -rf "$shards"; cp -r "$work/after" "$shards"
+  "$bin" sources > "$work/rows.after"
+  [ -z "$id" ] || "$bin" show "$id" > "$work/show.after"
+  rm -rf "$shards"; cp -r "$work/before" "$shards"
+  "$bin" sources > "$work/rows.before" 2> /dev/null
+  for f in - $(cd "$work/after/$dir" && ls | grep -v '^tail.json$\|^sizes$') tail.json sizes; do
+    if [ "$f" != - ]; then
+      mkdir -p "$shards/$dir"
+      cp "$work/after/$dir/$f" "$shards/$dir/$f"
+    fi
+    "$bin" sources > "$work/rows.txt" 2> "$work/err.txt" || fail "$what, cut short after $f: sources: $(cat "$work/err.txt")"
+    cmp -s "$work/rows.txt" "$work/rows.before" || cmp -s "$work/rows.txt" "$work/rows.after" \
+      || fail "$what, cut short after $f: sources gives neither the shards of before nor of after: $(cat "$work/rows.txt")"
+    grep -q "$waiting" "$work/err.txt" || fail "$what, cut short after $f: sources does not say a batch waits: $(cat "$work/err.txt")"
+    if [ -n "$id" ]; then
+      "$bin" show "$id" > "$work/show.txt" || fail "$what, cut short after $f: no record $id"
+      cmp -s "$work/show.txt" "$work/show.after" || fail "$what, cut short after $f: show gives an old $id"
+    fi
+    rm -rf "$work/cut"; cp -r "$shards" "$work/cut"
+    "$bin" ingest 2> "$work/err.txt" || fail "$what, cut short after $f: the next ingest: $(cat "$work/err.txt")"
+    diff -r "$work/after" "$shards" > /dev/null || fail "$what, cut short after $f: the caught-up shards differ"
+    rm -rf "$shards"; cp -r "$work/cut" "$shards"
+  done
+  "$bin" ingest 2> /dev/null
+}
+
 corpus tiny tiny-book tiny-two
 config 100
 shards=$EPISTEME_HOME/shards/8000
@@ -111,8 +151,8 @@ for f in $frozen; do cmp "$work/before/$f" "$shards/$f" || fail "frozen shard $f
 unique "nothing new"
 
 # a crash after the batch and before the shards: put the shards back as
-# they were; reads refuse and write nothing, and the next ingest packs the
-# batch
+# they were; reads give what is packed, say a batch waits and write nothing,
+# and the next ingest packs the batch
 corpus later tiny-book
 book later > /dev/null
 [ "$(batches)" = 3 ] || fail "the later book wrote no log batch"
@@ -121,14 +161,12 @@ for f in $frozen; do cmp "$work/before/$f" "$shards/$f" || fail "frozen shard $f
 cp -r "$shards" "$work/after"
 rm -rf "$shards"
 cp -r "$work/before" "$shards"
-rc=0; "$bin" sources > /dev/null 2> "$work/err.txt" || rc=$?
-[ "$rc" = 1 ] || fail "sources over shards behind the log exited $rc, not 1"
-grep -q 'shards hold log batches up to 2 of 3; run episteme ingest$' "$work/err.txt" \
-  || fail "no behind refusal from sources: $(cat "$work/err.txt")"
-rc=0; "$bin" ask --filter book:later/ "q" > /dev/null 2> "$work/err.txt" || rc=$?
-[ "$rc" = 1 ] || fail "ask over shards behind the log exited $rc, not 1"
-grep -q 'shards hold log batches up to 2 of 3; run episteme ingest$' "$work/err.txt" \
-  || fail "no behind refusal from ask: $(cat "$work/err.txt")"
+"$bin" sources > "$work/out.txt" 2> "$work/err.txt" || fail "sources beside a waiting batch: $(cat "$work/err.txt")"
+cmp "$work/out.txt" "$work/sources.txt" || fail "sources beside a waiting batch: $(cat "$work/out.txt")"
+grep -q "$waiting" "$work/err.txt" || fail "sources does not say a batch waits: $(cat "$work/err.txt")"
+"$bin" ask --filter book:later/ "q" > "$work/out.txt" 2> "$work/err.txt" || fail "ask beside a waiting batch: $(cat "$work/err.txt")"
+[ "$(tail -n 1 "$work/out.txt" | grep -c "$waiting")" = 1 ] || fail "ask does not end with the batch that waits: $(cat "$work/out.txt")"
+"$bin" show 'book:later/tiny-book@49#1' | grep -q 'seven gulls' || fail "show does not find a record of the waiting batch"
 diff -r "$work/before" "$shards" > /dev/null || fail "a read wrote the shards"
 book later > /dev/null 2> "$work/err.txt"
 grep -q 'packed log batches 3 to 3' "$work/err.txt" || fail "no catch-up: $(cat "$work/err.txt")"
@@ -136,6 +174,8 @@ grep -q 'packed log batches 3 to 3' "$work/err.txt" || fail "no catch-up: $(cat 
 diff -r "$work/after" "$shards" > /dev/null || fail "the caught-up shards differ"
 unique "crash"
 fresh 8000 "crash"
+"$bin" sources 2>&1 | grep -q 'not packed' && fail "sources says a batch waits when none does"
+cut_short "a new source" 'book:later%2Ftiny-book' ""
 
 # a crash after a source's shards and before the covered mark: the source
 # is caught up from its own tail, and its batch is not packed twice
@@ -156,8 +196,8 @@ fresh 8000 "mark"
 # failed ingest removing its lock; a reshard mends it
 rm -rf "$work/lost"; cp -r "$shards" "$work/lost"
 rm "$shards/book:again%2Ftiny-book/tail.json"
-if "$bin" sources > /dev/null 2> "$work/err.txt"; then fail "a source without its tail was read"; fi
-grep -q 'book:again%2Ftiny-book has no tail.json; run episteme ingest --reshard' "$work/err.txt" \
+if "$bin" show 'book:again/tiny-book@49' > /dev/null 2> "$work/err.txt"; then fail "a source without its tail was read"; fi
+grep -q 'book:again%2Ftiny-book lacks a shard its sizes file names; run episteme ingest --reshard' "$work/err.txt" \
   || fail "no lost-tail refusal on read: $(cat "$work/err.txt")"
 cp "$work/after/covered.json" "$shards/covered.json"
 if "$bin" ingest > /dev/null 2> "$work/err.txt"; then fail "a sync packed onto a lost tail"; fi
@@ -168,6 +208,18 @@ cmp "$work/lost/book:again%2Ftiny-book/00000001.json" "$shards/book:again%2Ftiny
   || fail "frozen shard 1 was written over"
 "$bin" ingest --reshard > /dev/null 2>&1 || fail "the reshard after a lost tail failed"
 diff -r "$work/lost" "$shards" > /dev/null || fail "the reshard after a lost tail differs"
+
+# a store of which nothing is packed: reads refuse rather than answer that
+# it holds nothing
+rm -rf "$shards"
+for args in 'sources' 'ask --filter book:tiny/ q'; do
+  rc=0; "$bin" $args > /dev/null 2> "$work/err.txt" || rc=$?
+  [ "$rc" = 1 ] || fail "$args over a store with nothing packed exited $rc, not 1"
+  grep -q '^episteme: nothing is packed into 8000-character shards yet, and the log holds 4 batches; run episteme ingest$' "$work/err.txt" \
+    || fail "$args over a store with nothing packed: $(cat "$work/err.txt")"
+done
+"$bin" ingest 2> /dev/null
+diff -r "$work/lost" "$shards" > /dev/null || fail "the shards packed again from nothing differ"
 
 # a stale size: ingest at 8080 characters, then back at 8000, which has
 # missed two batches
@@ -331,6 +383,47 @@ rec 'note:x@one' 2000-01-01T00:00:00.001Z note:x 'The lamp is dim.' > "$work/in3
 grep -q '^note:x: 2 records$' "$work/recs.txt" || fail "a change alone gave: $(cat "$work/recs.txt")"
 cat "$xdir"/*.json | tr -d '\n' | grep -q 'lamp is dim.*crow flies' || fail "a changed record left its place"
 fresh 8000 "records"
+# a source packed again is swapped whole: cut short with its new shards beside
+# it, or, where the two are not exchanged in one step, with the old ones
+# beside it and none in its place, the next ingest gives those of after
+rm -rf "$work/before" "$work/after"
+cp -r "$shards" "$work/before"
+rec 'note:x@one' 2000-01-01T00:00:00.001Z note:x 'The lamp is dim and low.' > "$work/in4.jsonl"
+"$bin" ingest records "$work/in4.jsonl" > /dev/null
+cp -r "$shards" "$work/after"
+swap=$EPISTEME_HOME/repack/8000
+for at in note:x note:x.old; do
+  rm -rf "$shards"; cp -r "$work/before" "$shards"
+  mkdir -p "$swap"; cp -r "$work/after/note:x" "$swap/note:x"
+  [ "$at" = note:x ] || mv "$shards/note:x" "$swap/$at"
+  "$bin" sources > /dev/null 2> "$work/err.txt" || fail "sources beside a swap: $(cat "$work/err.txt")"
+  "$bin" ingest 2> "$work/err.txt" || fail "the ingest after a swap cut short: $(cat "$work/err.txt")"
+  diff -r "$work/after" "$shards" > /dev/null || fail "the shards after a swap cut short differ"
+  [ ! -e "$swap" ] || fail "a swap cut short left $(ls -A "$swap")"
+done
+# a source that grows, its open shard freezing: cut short anywhere
+many() { for i in $(seq "$1" "$2"); do rec "note:z@$i" "2000-01-01T00:00:0$i.000Z" note:z "$i $(printf 'tide %.0s' $(seq 600))"; done; }
+many 1 4 > "$work/z1.jsonl"; many 5 9 > "$work/z2.jsonl"
+"$bin" ingest records "$work/z1.jsonl" > /dev/null
+rm -rf "$work/before" "$work/after"
+cp -r "$shards" "$work/before"
+"$bin" ingest records "$work/z2.jsonl" > /dev/null
+cp -r "$shards" "$work/after"
+[ "$(ls "$shards/note:z" | wc -l)" -ge 5 ] || fail "note:z does not freeze two shards: $(ls "$shards/note:z")"
+cut_short "a source that grows" note:z note:z@9
+fresh 8000 "a source that grows"
+# and one that was packed again before it grew, which its sizes file goes on
+# naming, the batch cut short or not
+rec note:z@1 2000-01-01T00:00:01.000Z note:z 'The tide is out.' > "$work/z3.jsonl"
+rec note:z@10 2000-01-01T00:00:10.000Z note:z 'The tide is in.' > "$work/z4.jsonl"
+"$bin" ingest records "$work/z3.jsonl" > /dev/null
+swapped=$(grep -o '"swap":[1-9][0-9]*' "$shards/note:z/sizes") || fail "note:z was not packed again: $(cat "$shards/note:z/sizes")"
+rm -rf "$work/before" "$work/after"
+cp -r "$shards" "$work/before"
+"$bin" ingest records "$work/z4.jsonl" > /dev/null
+grep -q "$swapped[,}]" "$shards/note:z/sizes" || fail "a batch after $swapped gave: $(cat "$shards/note:z/sizes")"
+cp -r "$shards" "$work/after"
+cut_short "a source packed again that grows" note:z note:z@10
 n=$(batches)
 { rec 'note:x@four' 2000-01-01T00:00:00.004Z note:x 'Fine.'; echo '{"id":"note:x@bad","source":"note:x","text":"no ts"}'; } > "$work/bad.jsonl"
 rc=0; "$bin" ingest records "$work/bad.jsonl" > /dev/null 2> "$work/err.txt" || rc=$?
@@ -341,7 +434,7 @@ grep -q 'line 2 is no record' "$work/err.txt" || fail "the bad line is not named
 # unreadable it still finds a record, and still says a removed one is gone
 chmod 000 "$log/00000001.jsonl"
 "$bin" show 'note:x@one' > "$work/out.txt" || fail "show from the source's shards failed"
-grep -q '^#1: The lamp is dim.$' "$work/out.txt" || fail "show from the shards: $(cat "$work/out.txt")"
+grep -q '^#1: The lamp is dim and low.$' "$work/out.txt" || fail "show from the shards: $(cat "$work/out.txt")"
 rc=0; "$bin" show 'note:x@two' > /dev/null 2>&1 || rc=$?
 [ "$rc" = 1 ] || fail "show from the shards of a removed record exited $rc, not 1"
 chmod 644 "$log/00000001.jsonl"

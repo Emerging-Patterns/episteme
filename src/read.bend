@@ -297,6 +297,49 @@ def Read.code(rs: List<&2, Read>) -> U32:
     case Con{r, rest}:
       Read.code.if(Read.ok(r), _u => Read.code(rest))
 
+# --- shards that went while they were read ---
+
+# the number in the run of the shard a read is of
+def Read.shard(rd: Read) -> U32:
+  match rd:
+    case Read{shard, _inst, _labels, _ranks, _ok, _why, _pn, _pm, _cn, _ms}:
+      shard
+
+# whether num is among nums
+def Read.has(+num: U32, nums: List<&2, U32>) -> Bool:
+  match nums:
+    case Nil{}:
+      False{}
+    case Con{one, rest}:
+      Bool.or(U32.is_eq(num, one), Read.has(num, rest))
+
+# why the read of a shard that is gone failed
+def Read.gone.why() -> String:
+  String.concat(["it is no longer in the store as it was read: its source was packed again meanwhile, ",
+    "so ask again; if that does not help, run episteme ingest --reshard"])
+
+# the read failed when its shard is gone, else as it is
+def Read.gone.if(gone: Bool, rd: Read) -> Read:
+  match gone:
+    case False{}:
+      rd
+    case True{}:
+      match rd:
+        case Read{shard, inst, _labels, _ranks, _ok, _why, _pn, _pm, _cn, _ms}:
+          Read.fail(shard, inst, Read.gone.why())
+
+# a read, failed when its shard is among the ones gone
+def Read.gone.one(gone: List<&2, U32>, +rd: Read) -> Read:
+  Read.gone.if(Read.has(Read.shard(rd), gone), rd)
+
+# the reads, those of the shards gone failed
+def Read.gone(rs: List<&2, Read>, +gone: List<&2, U32>) -> List<&2, Read>:
+  match rs:
+    case Nil{}:
+      []
+    case Con{rd, rest}:
+      Read.gone.one(gone, rd) <> Read.gone(rest, gone)
+
 # True when excerpts of chars code points fit the budget of budget tokens
 # at per / 100 characters a token
 def Read.fits(chars: Nat, budget: U32, per: U32) -> Bool:
@@ -307,6 +350,104 @@ def Read.n(sh: S.Shard) -> U32:
   match sh:
     case S.Shard{n, _items, _sources, _chars, _frozen}:
       n
+
+# --- shards that grew while they were read ---
+
+# a label and the ranks beside it ahead of the ones kept, unless it is late
+def Read.seen.put(
+  late: Bool,
+  label: String,
+  rank: List<&2, U32>,
+  kept: List<&2, String> & List<&2, U32>
+) -> List<&2, String> & List<&2, U32>:
+  match late:
+    case True{}:
+      kept
+    case False{}:
+      (ls, rks) = kept
+      (label <> ls, List.append(&2, U32, rank, rks))
+
+# a read's labels but for those of the paragraphs late, and the rank each
+# kept one had
+def Read.seen.go(
+  ls: List<&2, String>,
+  rks: List<&2, U32>,
+  +late: List<&2, S.Shard.Label()>
+) -> List<&2, String> & List<&2, U32>:
+  match ls rks:
+    case Nil{} _:
+      ([], [])
+    case Con{+l, rest} Nil{}:
+      Read.seen.put(E.Excerpt.known(l, late), l, [], Read.seen.go(rest, [], late))
+    case Con{+l, rest} Con{rk, more}:
+      Read.seen.put(E.Excerpt.known(l, late), l, [rk], Read.seen.go(rest, more, late))
+
+# the read with the kept labels and ranks for its own
+def Read.seen.with(rd: Read, kept: List<&2, String> & List<&2, U32>) -> Read:
+  match rd:
+    case Read{shard, inst, _labels, _ranks, ok, why, pn, pm, cn, ms}:
+      (ls, rks) = kept
+      Read{shard, inst, ls, rks, ok, why, pn, pm, cn, ms}
+
+# a read without the labels of the paragraphs late
+def Read.seen.one(+rd: Read, late: List<&2, S.Shard.Label()>) -> Read:
+  match rd:
+    case Read{_shard, _inst, labels, ranks, _ok, _why, _pn, _pm, _cn, _ms}:
+      Read.seen.with(rd, Read.seen.go(labels, ranks, late))
+
+# a shard of a run, by its number there, and the labels of the paragraphs it
+# has by now after the ones it had when the run began
+type Grown is Data:
+  Grown{shard: U32, late: List<&2, S.Shard.Label()>}
+
+# a shard that grew ahead of the others, one that did not left out
+def Read.grown.put(late: List<&2, S.Shard.Label()>, num: U32, rest: List<&2, Grown>) -> List<&2, Grown>:
+  match late:
+    case Nil{}:
+      rest
+    case Con{one, more}:
+      Grown{num, one <> more} <> rest
+
+# the shards of a run that have more paragraphs than the counts say, which
+# are those they had when it began
+def Read.grown(ss: List<&2, S.Shard>, counts: List<&2, Nat>) -> List<&2, Grown>:
+  match ss counts:
+    case Con{+sh, rest} Con{count, more}:
+      Read.grown.put(List.drop(&2, S.Shard.Label(), S.Shard.labels(sh), count), Read.n(sh), Read.grown(rest, more))
+    case _ _:
+      []
+
+# late when hit, else what follows
+def Read.late.if(
+  hit: Bool,
+  late: List<&2, S.Shard.Label()>,
+  next: Unit -> List<&2, S.Shard.Label()>
+) -> List<&2, S.Shard.Label()>:
+  match hit:
+    case True{}:
+      late
+    case False{}:
+      next(Unit{})
+
+# the paragraphs that came later into the shard numbered num, none when it
+# is not among those that grew
+def Read.late(+num: U32, grown: List<&2, Grown>) -> List<&2, S.Shard.Label()>:
+  match grown:
+    case Nil{}:
+      []
+    case Con{one, rest}:
+      match one:
+        case Grown{shard, late}:
+          Read.late.if(U32.is_eq(shard, num), late, _u => Read.late(num, rest))
+
+# the reads without the labels of what came into their shards after the run
+# began
+def Read.seen(rs: List<&2, Read>, +grown: List<&2, Grown>) -> List<&2, Read>:
+  match rs:
+    case Nil{}:
+      []
+    case Con{+rd, rest}:
+      Read.seen.one(rd, Read.late(Read.shard(rd), grown)) <> Read.seen(rest, grown)
 
 # rd when it is the one, else what later finds
 def Read.find.if(hit: Bool, rd: Read, later: Unit -> Maybe<&2, Read>) -> Maybe<&2, Read>:

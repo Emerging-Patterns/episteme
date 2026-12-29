@@ -8,9 +8,9 @@
 # "@", which name none. That an id `<source>@<key>` is a record of that
 # source is trusted, on main.bend: every connector's is, and a caller of
 # `episteme ingest records` names ids so. For an id that names a source with a
-# directory of shards of the configured size, when the shards are not behind
-# the log, `show` reads that one directory and takes the first record with
-# the id among the records its shards hold (`Live.pick` over `Live.held`).
+# directory of shards of the configured size `show` reads that one directory
+# and takes the first record with the id among the records its shards hold
+# (`Live.pick` over `Live.held`).
 # Those shards are `Shard.pack(cap, 1, m)`, `m` the source's current records
 # after the batches `bs` of its records the log holds, each batch applied to
 # what the ones before it left (`after(bs, [])`,
@@ -18,9 +18,11 @@
 # `Live.find(id, xs)`, `xs` the records of those batches in log order
 # (`flat(bs)`): what a pass over the log gives (`show_shards`), for records
 # with fewer than 2^32 paragraphs that each have one. So a changed record
-# keeping its place in the shards changes nothing `show` prints. Every other
-# id, and every id while the shards are behind the log, is found with
-# `Live.find` over the whole log, as before.
+# keeping its place in the shards changes nothing `show` prints. While the
+# shards miss the log's last batches, as while an ingest runs, `show` reads
+# those batches too, and what they say of the id is the last word on it
+# (`Live.latest`, `show_waiting`). Every other id is found with `Live.find`
+# over the whole log.
 # also rests on: laws/LiveKeepsLastVersion.bend,
 # laws/ChangedRecordKeepsItsPlace.bend and laws/ShardsGiveBackRecords.bend
 import Base
@@ -56,3 +58,15 @@ law show_shards:
   for hf: D1.filled_all(bs)
   {L.Live.pick(id, L.Live.held(S.Shard.pack(cap, 1, D1.after(bs, []))))
     == L.Live.find(id, D1.flat(bs)) : Maybe<&2, R.Record>}
+
+# LAW: with the records waiting of batches logged after bs and not packed
+# yet, the record found is the current one the whole log gives, or none
+law show_waiting:
+  for +cap: U32
+  for +id: String
+  for +bs: List<&2, List<&2, R.Record>>
+  for +waiting: List<&2, R.Record>
+  for hc: D1.counted_all(bs)
+  for hf: D1.filled_all(bs)
+  {L.Live.latest(id, waiting, L.Live.held(S.Shard.pack(cap, 1, D1.after(bs, []))))
+    == L.Live.find(id, List.append(&2, R.Record, D1.flat(bs), waiting)) : Maybe<&2, R.Record>}

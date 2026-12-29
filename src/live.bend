@@ -260,3 +260,23 @@ def Live.pick(+id: String, xs: List<&2, R.Record>) -> Maybe<&2, R.Record>:
       None{}
     case Con{+x, rest}:
       Live.pick.if(String.eq(Live.id(x), id), x, Live.pick(id, rest))
+
+# the record the records waiting give for the id when some of them have it,
+# else the first with it among held
+def Live.latest.if(
+  has: Bool,
+  id: String,
+  waiting: List<&2, R.Record>,
+  held: List<&2, R.Record>
+) -> Maybe<&2, R.Record>:
+  match has:
+    case True{}:
+      Live.find(id, waiting)
+    case False{}:
+      Live.pick(id, held)
+
+# the current record with the id of a source of which the log's last records
+# are not packed yet: when some of them have the id, what they give, else
+# the first with it among the records its shards hold
+def Live.latest(+id: String, +waiting: List<&2, R.Record>, held: List<&2, R.Record>) -> Maybe<&2, R.Record>:
+  Live.latest.if(Live.has(id, waiting), id, waiting, held)

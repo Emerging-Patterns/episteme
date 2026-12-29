@@ -49,6 +49,13 @@
               EPISTEME=${episteme}/bin/episteme bash ${self}/tests/serve.sh
               echo ok > $out
             '';
+            # questions and lists beside a loop of ingests: none refused, each
+            # what the store gives when nothing writes
+            beside = nixpkgs.legacyPackages.${system}.runCommand "beside"
+              { nativeBuildInputs = with nixpkgs.legacyPackages.${system}; [ python3 ]; } ''
+              EPISTEME=${episteme}/bin/episteme python3 ${self}/tests/beside.py
+              echo ok > $out
+            '';
           };
 
           devShells.default = ez.mkShell {

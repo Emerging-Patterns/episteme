@@ -135,7 +135,7 @@ def Cli.stat.source(srcs: List<&2, String>) -> String:
       src
 
 # the counts of one light added: a shard that was read by its items, an
-# unread one (a frozen shard of one source) by what its source's sizes file
+# unread one (a shard of one source) by what its source's sizes file
 # holds
 def Cli.stat.light(sized: Maybe<&2, Nat>, +shard: S.Shard, recs: U32, sts: List<&2, Stat>) -> List<&2, Stat>:
   match sized:

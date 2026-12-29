@@ -66,6 +66,7 @@ import ./proofs/RecordsSplitOnlyWhenTooBig.bend as PRecordsSplitOnlyWhenTooBig
 import ./proofs/ReplyIsOkOrFailed.bend as PReplyIsOkOrFailed
 import ./proofs/ReplyReadsLabelsAndTimings.bend as PReplyReadsLabelsAndTimings
 import ./proofs/ReplyReadsRanks.bend as PReplyReadsRanks
+import ./proofs/QuestionsRunWhileIngestWrites.bend as PQuestionsRunWhileIngestWrites
 import ./proofs/RankedReadNamesShard.bend as PRankedReadNamesShard
 import ./proofs/RequestAdmitsOnlyLabels.bend as PRequestAdmitsOnlyLabels
 import ./proofs/RunNoticeNamesShards.bend as PRunNoticeNamesShards
