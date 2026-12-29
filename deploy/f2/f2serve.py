@@ -1297,7 +1297,7 @@ def notice(question, names, who=(), depth=None, since=None):
     shards = [s for _, s in found]
     run = Run(shards)
     run.until = until
-    picks = run.pick(question, min(BUDGET, depth) if depth else BUDGET, who, since) if shards else {}
+    picks = run.pick(question, BUDGET if depth is None else min(BUDGET, depth), who, since) if shards else {}
     with META:
         RUNS[question] = (picks, {nm: key_of(s) for nm, s in found})
         while len(RUNS) > 64:
@@ -1364,7 +1364,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/v1/episteme/run":
                 req, t = self.body(), time.time()
                 n, came, reads = notice(req["question"], req["shards"], frozenset(req.get("authors") or ()),
-                                        float(req["depth"]) if req.get("depth") else None, req.get("since"))
+                                        None if req.get("depth") is None else float(req["depth"]), req.get("since"))
                 why = {"words": "the reader's device had no room to read them",
                        "late": "reading them would have taken too long. The reader goes on with them now, and the same question asked again later counts them in"}
                 note = "; ".join("%d of the run's %d shards ranked by their words alone: %s" % (came[k], n, why[k]) for k in why if k in came)
