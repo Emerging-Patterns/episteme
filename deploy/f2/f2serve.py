@@ -56,18 +56,21 @@ among the first 4,000 tokens stayed there, and nine in ten of the whole
 answer. So whoever asked is told, and the first question RETRY_S seconds
 later tries the shard again.
 
-A question waits at most WAIT_S seconds for shards that have no state yet.
-Reading a shard for the first time takes about a second, so a first question
-over a large source would else take minutes. A run scores the shards that
-have a state, then reads the others, those with the best word scores first,
-and those still unread WAIT_S seconds after the question came stand by their
-words, as if the device had no room for them. At least LEAST are read
-whatever the time, since a run that reads none of its unread shards finds
-much less in them. Whoever asked is told how many were not read, and that
-asking again later reads more. They are then read while no question is being
-scored (catch_up), the last question's first; a question that comes
-meanwhile waits for the one shard being read. With WAIT_S 0 a question waits
-for every shard.
+A question waits at most WAIT_S seconds for shards that are not in memory.
+Reading a shard for the first time takes about a second, and reading its
+kept state from a hard disk up to a quarter of one, so a question over a
+large source would else take minutes the first time, and the first time
+after a start. A run scores the shards whose states are in memory, then those on
+disk, then reads the ones without a state, those with the best word scores
+first; and as soon as the time left is seen not to be enough for all (hurry)
+it takes the best of both first. Those still unread WAIT_S seconds after the
+question came stand by their words, as if the device had no room for them.
+At least LEAST are read whatever the time. Whoever asked is told how many
+were not read, and that asking again later reads more. While no question is
+being scored (catch_up), the last question's first, they are then read, or
+their states brought from disk into RAM as far as it has room; a question
+that comes meanwhile waits for the one shard being read. With WAIT_S 0 a
+question waits for every shard.
 
 The ranking fuses two scores of each paragraph: BM25 (k1 1.2, b 0.75,
 lowercase words, light suffix stemming), and the attention score minus the
@@ -259,7 +262,7 @@ NULL_SCALE = float(os.environ.get("NULL_SCALE", "1.0"))
 GIVE_BYTES = float(os.environ.get("GIVE_GB", "1")) * 1e9
 RETRY = float(os.environ.get("RETRY_S", "600"))
 WAIT = float(os.environ.get("WAIT_S", "45"))
-LEAST = 8  # shards without a state that a run reads before its time counts
+LEAST = 8  # shards not in memory that a run reads before its time counts
 BATCH = int(os.environ.get("BATCH", "8"))
 PASS = min(int(os.environ.get("PASS", "768")), model.TOKENS)
 LOTS_MAX = int(os.environ.get("LOTS", "4"))
@@ -486,19 +489,23 @@ class States:
             (_, s2) = self.ram.pop(k2 if k2 is not None else self.victim(self.ram, keep))
             self.ram_b -= s2
 
-    def spare(self, k, st, size):
-        """a host copy of a state read from disk kept in RAM, if RAM has the
-        room once it gives up host copies of states the GPU holds: one kept
-        of a state going to the GPU makes its later eviction cost nothing,
-        and one of a state scored in passing saves its next read from disk"""
-        if k in self.ram:
-            return
+    def clear(self, size):
+        """whether RAM has room for size more bytes, once it gave up as many
+        host copies of states the GPU holds as that takes: nothing leaves
+        memory by it"""
         while self.ram_b + size > RAM_BYTES or tight():
             dup = next((x for x in self.ram if x in self.gpu), None)
             if dup is None:
-                break
+                return False
             self.ram_b -= self.ram.pop(dup)[1]
-        if self.ram_b + size <= RAM_BYTES and not tight():
+        return True
+
+    def spare(self, k, st, size):
+        """a host copy of a state read from disk kept in RAM, if RAM has the
+        room (clear): one kept of a state going to the GPU makes its later
+        eviction cost nothing, and one of a state scored in passing saves
+        its next read from disk"""
+        if k not in self.ram and self.clear(size):
             self.ram[k] = (st, size)
             self.ram_b += size
 
@@ -537,9 +544,9 @@ class States:
         """whether disk holds k's state: an empty file is not one"""
         return kept(self.path(k))
 
-    def has(self, k):
-        """whether k's state is anywhere: without one the shard is read anew"""
-        return k in self.gpu or k in self.ram or self.kept(k)
+    def near(self, k):
+        """whether k's state is in memory, the GPU's or the host's"""
+        return k in self.gpu or k in self.ram
 
     def load(self, k):
         """k's packed state and its word null from disk, the null None when
@@ -859,19 +866,19 @@ def rewarm(keys):
     for k in keys:
         while BUSY[0] > 0:
             time.sleep(0.05)
-        if k in STATES.ram or k in STATES.gpu or not kept(STATES.path(k)):
+        if STATES.near(k) or not STATES.kept(k):
             continue
         try:
-            blob, null = STATES.load(k)
+            size = os.path.getsize(STATES.path(k))
+            with Turn():
+                if not STATES.clear(size):
+                    break
+            state = STATES.load(k)
         except Exception:
             continue
-        size = len(blob)
         with Turn():
-            if STATES.ram_b + size > RAM_BYTES or tight():
-                break
-            if k not in STATES.ram and k not in STATES.gpu:
-                STATES.ram[k] = ((blob, null), size)
-                STATES.ram_b += size
+            if not STATES.near(k):
+                STATES.spare(k, state, size)
                 n, size_all = n + 1, size_all + size
     return n, size_all
 
@@ -944,7 +951,7 @@ class Run:
         # where attention found each shard's state: gpu, ram, disk, prefill; kept, when its scores were kept and no state
         # was needed; words and late, when the device had no room for it or the run no time and it has its word score alone
         self.came = collections.Counter()
-        self.until = math.inf  # when the run stops reading shards without a state
+        self.until = math.inf  # when the run stops reading shards that are not in memory
         self.keys = [key_of(s) for s in shards]
         if len(shards) < 2:  # a shard read alone: made as it is asked, and no set of shards gives up its place for it
             self.lot = Lot(shards)
@@ -983,8 +990,8 @@ class Run:
         what they hold, where a fixed order under LRU evicts each state just
         before it is needed and never hits. In a run that has until some
         time, the shards without a state come last, the best by their words
-        first, and what is unread at that time is left (leave)."""
-        tier = lambda k: 0 if k in STATES.gpu else 1 if k in STATES.ram else 2 if k not in self.unread else 3
+        first, and what is not in memory at that time is left (leave)."""
+        tier = lambda k: 0 if k in STATES.gpu else 1 if k in STATES.ram else 3 if k in new else 2
         self.q, self.many, self.got = q, len(self.shards) > 1, {}
         with META:
             for i, k in enumerate(self.keys):
@@ -999,11 +1006,13 @@ class Run:
         for i, k in enumerate(self.keys):
             if i not in self.got:
                 self.need.setdefault(k, []).append(i)
-        self.unread = {k for k in self.need if not STATES.has(k)} if self.until < math.inf else set()  # those without a state
-        worth = self.worth() if self.unread else ()
+        self.far = {k for k in self.need if not STATES.near(k)} if self.until < math.inf else set()  # those not in memory
+        new = {k for k in self.far if not STATES.kept(k)}
+        self.worth = self.worths() if self.far else {}
+        self.began = None  # when the first of those far was read, until hurry has set the order
         try:
             with Turn():
-                self.order = sorted(self.need, key=lambda k: (tier(k), -worth[self.need[k][0]] if k in self.unread else 0))
+                self.order = sorted(self.need, key=lambda k: (tier(k), -self.worth[k] if k in new else 0))
                 self.ahead = 0  # how far into order states have been staged
                 ASKING[self.serial] = self
             while True:
@@ -1012,6 +1021,7 @@ class Run:
                         self.leave()
                     if not self.need:
                         break
+                    self.hurry()
                     self.turn()
         finally:
             with Turn():
@@ -1038,26 +1048,44 @@ class Run:
                 r.got[i] = None
                 r.came["words"] += 1
 
-    def worth(self):
-        """per shard, how well its words answer the question: the best word
-        score of its paragraphs, of those by an author the question names
-        when it names any"""
-        best = [-1.0] * len(self.shards)
+    def worths(self):
+        """shard key -> how well the shard's words answer the question: the
+        best word score of its paragraphs, of those by an author the
+        question names when it names any"""
+        best = dict.fromkeys(self.keys, -1.0)
         for s, x, by in zip(self.lot.shard, self.bm, self.lot.authors):
-            if x > best[s] and (not self.who or by in self.who):
-                best[s] = x
+            if x > best[self.keys[s]] and (not self.who or by in self.who):
+                best[self.keys[s]] = x
         return best
 
+    def read(self):
+        """how many of the shards that were not in memory the run has scored"""
+        return len(self.far - self.need.keys())
+
+    def hurry(self):
+        """the shards not in memory put in the order of their words, the
+        best first, once those read so far took so long that the time left
+        is not enough for the rest: a run cut short in its own order would
+        have read any of them, and finds no more than one that read none.
+        Until then they are read in the run's order, in which they lie
+        together on a disk"""
+        now, read = time.monotonic(), self.read()
+        if not read:
+            self.began = now
+        elif self.began and (now - self.began) / read * len(self.far & self.need.keys()) > self.until - now:
+            self.order = sorted(self.need, key=lambda k: (k in self.far and k not in STAGED, -self.worth[k]))
+            self.ahead, self.began = 0, None
+
     def late(self):
-        """whether the run reads no more shards without a state: its time is
-        up, and it read LEAST of them"""
-        return time.monotonic() > self.until and len(self.unread - self.need.keys()) >= LEAST
+        """whether the run reads no more shards that are not in memory: its
+        time is up, and it read LEAST of them"""
+        return time.monotonic() > self.until and self.read() >= LEAST
 
     def leave(self):
-        """the shards still without a state done without their attention
+        """the shards still not in memory done without their attention
         scores, and left for catch_up to read as this run would have"""
         rest = copy.copy(self)
-        rest.need = {k: self.need.pop(k) for k in self.order if k in self.need and not STATES.has(k)}
+        rest.need = {k: self.need.pop(k) for k in self.order if k in self.need and not STATES.near(k)}
         if not rest.need:
             return
         for i in itertools.chain(*rest.need.values()):
@@ -1113,7 +1141,7 @@ class Run:
             self.stage(taken)
             taken.add(k)
             where = k in STATES.gpu and "gpu" or k in STATES.ram and "ram" or STATES.kept(k) and "disk" or "prefill"
-            if batch and where == "prefill" and (WANT[0] > 1 or self.late()):
+            if batch and (where == "prefill" and WANT[0] > 1 or where in ("prefill", "disk") and self.late()):
                 break
             try:
                 state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial, self.pool, among)
@@ -1194,26 +1222,34 @@ class Run:
 
 def catch_up():
     """the shards that runs left unread, read while no run is being scored,
-    the last question's first; ends when none is left. Each is read as its
-    question would have, within the same tiers, and scored for it. One that
-    has a state by now is passed over, one the device has no room for is not
-    tried again (Run.full), and a run whose reading fails is dropped"""
+    the last question's first; ends when none is left. Those with a state on
+    disk come first: it is brought into RAM as far as there is room, and no
+    state leaves memory for it (rewarm). The others are read as their question would
+    have, within the same tiers, and scored for it. One the device has no
+    room for is not tried again (Run.full), and a run whose reading fails is
+    dropped"""
     while True:
         while BUSY[0] > 0:
             time.sleep(0.05)
         with Turn():
             keys, run = next(reversed(LEFT.items()))
-            run.need = {k: at for k, at in run.need.items() if not STATES.has(k)}
+            run.need = {k: at for k, at in run.need.items() if not STATES.near(k)}
+            held = next((k for k in run.need if STATES.kept(k)), None)
             try:
-                if run.need:
+                if held:
+                    del run.need[held]
+                elif run.need:
                     run.turn()
             except Exception:
                 traceback.print_exc()
                 run.need = {}
             if not run.need:
                 del LEFT[keys]
-            if not LEFT:
-                return
+            done = not LEFT
+        if held:
+            rewarm([held])
+        if done:
+            return
 
 
 STATES = States()
