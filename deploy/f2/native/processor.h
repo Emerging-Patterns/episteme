@@ -22,7 +22,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <algorithm>
 
 #define __host__
@@ -33,6 +32,18 @@
 struct dim3 {
     unsigned x, y, z;
     dim3(size_t x = 1, size_t y = 1, size_t z = 1) : x(x), y(y), z(z) {}
+};
+
+/* memory an OpenMP thread keeps from one call to the next, and gives back when it ends: a server that answers every
+   question on a thread of its own has a new team for each */
+struct Kept {
+    char *p = nullptr;
+    size_t room = 0;
+    char *of(size_t bytes) {
+        if (room < bytes) free(p), p = (char *)aligned_alloc(64, room = (bytes + 63) & ~(size_t)63);
+        return p;
+    }
+    ~Kept() { free(p); }
 };
 
 // ---------------------------------------------------------------- a block's threads
@@ -70,9 +81,7 @@ struct Block {
     unsigned me, threads, left;         // the thread that runs, how many there are, how many are not done
     void *at[MOST], *back;              // where each stands (none: done), and where launch() does
     float say[MOST], all;               // what each brought to a sum, and what it came to
-    char *stacks;
-    uint8_t *bytes;  // the block's shared memory, where a launch gives its size
-    size_t room;
+    uint8_t *bytes;                     // the block's shared memory, where a launch gives its size
 };
 static thread_local Block BLOCK;
 
@@ -120,7 +129,8 @@ static __forceinline__ float bmax(float v, float *) { return over<false>(v); }
 /* f run for every thread of a block, each on its own stack */
 template <class F> static void fibers(unsigned threads, F &f) {
     Block &b = BLOCK;
-    if (!b.stacks) b.stacks = (char *)mmap(nullptr, (size_t)Block::MOST * Block::STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    static thread_local Kept kept;
+    char *stacks = kept.of((size_t)Block::MOST * Block::STACK);
     static thread_local F *run;
     run = &f, b.threads = b.left = threads;
     void (*body)() = [] {
@@ -133,7 +143,7 @@ template <class F> static void fibers(unsigned threads, F &f) {
     };
     for (unsigned i = 0; i < threads; i++) {
         // the tops lie at another place of their pages each: all at one, they would take each other's place in the cache
-        void **top = (void **)(b.stacks + (size_t)(i + 1) * Block::STACK - 64 - i * 5 % 32 * 64);
+        void **top = (void **)(stacks + (size_t)(i + 1) * Block::STACK - 64 - i * 5 % 32 * 64);
         *--top = nullptr;  // where a call would have left its return address, so that the stack is aligned as after one
         *--top = (void *)body;
         b.at[i] = top - 6;
@@ -151,8 +161,8 @@ template <bool waits, class F> static void launch(dim3 grid, dim3 dim, size_t sh
     for (long i = 0; i < blocks; i++) {
         const dim3 block(i % grid.x, i / grid.x % grid.y, i / grid.x / grid.y);
         if (waits) {
-            Block &b = BLOCK;
-            if (b.room < shared) b.bytes = (uint8_t *)realloc(b.bytes, b.room = shared);
+            static thread_local Kept kept;
+            BLOCK.bytes = (uint8_t *)kept.of(shared);
             auto one = [&](unsigned t) { f(block, dim3(t, 0, 0)); };
             fibers(dim.x, one);
         } else {
@@ -178,12 +188,163 @@ static __forceinline__ uint32_t __float_as_uint(float f) {
 }
 static __forceinline__ float __fmul_rn(float a, float b) { return a * b; }
 static __forceinline__ float __fadd_rn(float a, float b) { return a + b; }
-static __forceinline__ float rsqrtf(float x) { return 1.f / sqrtf(x); }
+#define rsqrtf(x) (1.f / sqrtf(x))  // a macro: glibc has a function of the name since C23
 static __forceinline__ int atomicAdd(int *p, int v) { return __atomic_fetch_add(p, v, __ATOMIC_RELAXED); }
 struct uint2 {
     uint32_t x, y;
 };
 static __forceinline__ uint2 make_uint2(uint32_t x, uint32_t y) { return {x, y}; }
+
+// ---------------------------------------------------------------- a state's rows from its bins
+
+/* unpack() has the card make a state's coefficients of its bins (coef_k) and
+   its rows of those (a product, in halves). Here the first only notes the
+   bins, and the second does both, some tokens at a time and in whole
+   numbers: a coefficient is an odd number of half steps, at most 255, and
+   the book's numbers times the half steps are held in 16 bits, over a scale
+   for each place of a row. vpmaddwd multiplies sixteen of them and adds
+   them by twos where an FMA does eight floats, and Zen 3 starts two of
+   either a cycle (Agner Fog's instruction tables): half the time, and
+   nearer to what the book says than sums of halves are */
+struct Bins {
+    /* eight coefficients: their bins lie in nine bytes at most, two bytes a bin, which one shuffle gives out: half a
+       cycle on Zen 3, where a gather of eight takes nine */
+    struct Eight {
+        __m256i from, shift, mask, odd;
+        size_t lo;
+    };
+    enum { MOST = 1536, STEP = MOST + 16 };  // coefficients, and from one token's to the next's
+    const void *C = nullptr;                 // where the coefficients would be: what tells the product
+    const uint8_t *joint;
+    int bytes, K;
+    Eight eight[MOST / 8];
+    float half[MOST];  // half a step
+
+    /* a token's coefficients in half steps */
+    __forceinline__ void read(size_t t, int16_t *to) const {
+        uint8_t token[MOST + 16];
+        memcpy(token, joint + t * bytes, bytes);
+        memset(token + bytes, 0, 16);
+        for (int i = 0; i < K; i += 16) {
+            __m256i v[2];
+            for (int j = 0; j < 2; j++) {
+                const Eight &e = eight[std::min(i / 8 + j, (K - 1) / 8)];
+                v[j] = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)(token + e.lo))), e.from);
+                v[j] = _mm256_sub_epi32(_mm256_and_si256(_mm256_srlv_epi32(_mm256_slli_epi32(v[j], 1), e.shift), e.mask), e.odd);
+            }
+            _mm256_storeu_si256((__m256i *)(to + i), _mm256_permute4x64_epi64(_mm256_packs_epi32(v[0], v[1]), 0xd8));
+        }
+        for (int k = K; k < K + 16; k++) to[k] = 0;  // the last pair's other one, when they are odd
+    }
+};
+static Bins BINS;
+
+template <class Bin> static void bins(long, const uint8_t *joint, int bytes, const Bin *bin, int K, const __half *C) {
+    if (K > Bins::MOST) abort();  // a row has 1,536 places, so no book has more
+    BINS.C = C, BINS.joint = joint, BINS.bytes = bytes, BINS.K = K;
+    for (int i = 0; i < K; i += 8) {
+        alignas(32) int from[8], shift[8] = {}, mask[8] = {}, odd[8] = {};
+        for (int j = 0; j < 8; j++) {
+            from[j] = -1;  // nothing: past the last coefficient
+            if (i + j >= K) continue;
+            const Bin &b = bin[i + j];
+            const uint8_t two[4] = {(uint8_t)(b.lo - bin[i].lo), (uint8_t)(b.lo - bin[i].lo + 1), 0x80, 0x80};
+            memcpy(from + j, two, 4);
+            shift[j] = b.shift, mask[j] = b.mask2, odd[j] = b.odd, BINS.half[i + j] = __half2float(b.halfstep);
+        }
+        auto load = [](const int *p) { return _mm256_load_si256((const __m256i *)p); };
+        BINS.eight[i / 8] = {load(from), load(shift), load(mask), load(odd), (size_t)bin[i].lo};
+    }
+}
+
+/* the book in 16 bits, sixteen places of a row at a time: [places / 16][pairs of coefficients][16][2] */
+struct Book {
+    const void *of = nullptr;  // the book in halves it was made of
+    int16_t *w = nullptr;
+    float scale[1536];
+
+    void make(const __half *back, int K) {
+        const size_t pairs = (K + 1) / 2;
+        free(w), w = (int16_t *)aligned_alloc(64, 1536 * pairs * 4);
+#pragma omp parallel for schedule(dynamic, 16)
+        for (int p = 0; p < 1536; p++) {
+            float most = 1e-20f;
+            for (int k = 0; k < K; k++) most = std::max(most, fabsf(__half2float(back[(size_t)k * 1536 + p]) * BINS.half[k]));
+            scale[p] = most / 32767;
+            for (size_t k = 0; k < pairs * 2; k++)
+                w[p / 16 * pairs * 32 + k / 2 * 32 + p % 16 * 2 + k % 2] = (int)k < K ? (int16_t)lrintf(__half2float(back[k * 1536 + p]) * BINS.half[k] / scale[p]) : 0;
+        }
+        of = back;
+    }
+};
+static Book BOOK;
+
+/* sixteen places of R tokens' rows, b their coefficients */
+template <int R> static __forceinline__ void places(size_t pairs, const int16_t *w, const int16_t *b, const float *scale, __half *y) {
+    typedef int two __attribute__((may_alias));
+    __m256i lo[R], hi[R];
+#pragma GCC unroll 6
+    for (int r = 0; r < R; r++) lo[r] = hi[r] = _mm256_setzero_si256();
+    for (size_t i = 0; i < pairs; i++) {
+        const __m256i u = _mm256_load_si256((const __m256i *)(w + i * 32)), v = _mm256_load_si256((const __m256i *)(w + i * 32 + 16));
+#pragma GCC unroll 6
+        for (int r = 0; r < R; r++) {
+            // one row after another: with all six rows' factors loaded first, as GCC has it, the sums have no registers left
+            __m256i x;
+            asm volatile("vpbroadcastd %1, %0" : "=x"(x) : "m"(*(const two *)(b + r * Bins::STEP + i * 2)));
+            __m256i l = _mm256_add_epi32(lo[r], _mm256_madd_epi16(x, u)), h = _mm256_add_epi32(hi[r], _mm256_madd_epi16(x, v));
+            asm volatile("" : "+x"(l), "+x"(h));
+            lo[r] = l, hi[r] = h;
+        }
+    }
+    auto put = [](__m256i sum, const float *scale, __half *y) {
+        _mm_storeu_si128((__m128i *)y, _mm256_cvtps_ph(_mm256_mul_ps(_mm256_cvtepi32_ps(sum), _mm256_loadu_ps(scale)), _MM_FROUND_TO_NEAREST_INT));
+    };
+#pragma GCC unroll 6
+    for (int r = 0; r < R; r++) put(lo[r], scale, y + r * 1536), put(hi[r], scale + 8, y + r * 1536 + 8);
+}
+
+static void booked(long T, const __half *back, __half *y) {
+    if (BOOK.of != back) BOOK.make(back, BINS.K);
+    enum { EACH = 48 };  // tokens at a time
+    const size_t pairs = (BINS.K + 1) / 2;
+#pragma omp parallel for schedule(dynamic)
+    for (long t = 0; t < T; t += EACH) {
+        alignas(32) int16_t b[EACH * Bins::STEP];
+        const int n = std::min((long)EACH, T - t);
+        for (int i = 0; i < n; i++) BINS.read(t + i, b + i * Bins::STEP);
+        for (int p = 0; p < 1536; p += 16) {
+            const int16_t *w = BOOK.w + p * pairs * 2;
+            int i = 0;
+            for (; i + 6 <= n; i += 6) places<6>(pairs, w, b + i * Bins::STEP, BOOK.scale + p, y + (t + i) * 1536 + p);
+            for (; i < n; i++) places<1>(pairs, w, b + i * Bins::STEP, BOOK.scale + p, y + (t + i) * 1536 + p);
+        }
+    }
+    BINS.C = nullptr;
+}
+
+/* rows_k for T tokens, eight places at a time and to the same bits */
+static void finished(long T, __half *y, const __half *mean, const __half *rms, const float *cos, const float *sin, int) {
+    auto half = [](__m256 x) { return _mm256_cvtps_ph(x, _MM_FROUND_TO_NEAREST_INT); };
+    auto rounded = [&](__m256 x) { return _mm256_cvtph_ps(half(x)); };
+#pragma omp parallel for schedule(dynamic, 64)
+    for (long t = 0; t < T; t++)
+        for (int col = 0; col < 1536; col += 8) {
+            const int blk = col >> 8, c = col & 255;
+            const bool key = blk != 2 && blk != 3;
+            if (key && c >= 32 && c < 64) continue;  // written with its pair
+            __half *row = y + t * 1536 + col;
+            auto less = [&](int at) { return rounded(_mm256_add_ps(_mm256_cvtph_ps(_mm_loadu_si128((__m128i *)(row + at))), _mm256_cvtph_ps(_mm_loadu_si128((__m128i *)(mean + col + at))))); };
+            auto put = [&](int at, __m256 x) { _mm_storeu_si128((__m128i *)(row + at), half(x)); };
+            auto turn = [&](__m256 x, const float *angle) { return rounded(_mm256_mul_ps(x, rounded(_mm256_loadu_ps(angle + t * 64)))); };
+            const __m256 a = less(0);
+            if (key && c < 32) {
+                const __m256 b = less(32);
+                put(0, _mm256_sub_ps(turn(a, cos + c), turn(b, sin + c))), put(32, _mm256_add_ps(turn(b, cos + c + 32), turn(a, sin + c + 32)));
+            } else
+                put(0, key ? a : _mm256_mul_ps(a, _mm256_set1_ps(__half2float(rms[blk == 2 ? t : T + t]))));
+        }
+}
 
 // ---------------------------------------------------------------- memory, streams
 
@@ -195,7 +356,10 @@ static inline cudaError_t cudaMalloc(void **p, size_t bytes) {
     return (*p = aligned_alloc(64, (bytes + 63) & ~(size_t)63)) ? cudaSuccess : cudaErrorMemoryAllocation;
 }
 static inline cudaError_t cudaHostAlloc(void **p, size_t bytes, int) { return cudaMalloc(p, bytes); }
-static inline cudaError_t cudaFree(void *p) { return free(p), cudaSuccess; }
+static inline cudaError_t cudaFree(void *p) {
+    if (p == BOOK.of) BOOK.of = nullptr;  // another may come to lie there
+    return free(p), cudaSuccess;
+}
 static inline cudaError_t cudaMemcpy(void *to, const void *from, size_t bytes, int) { return memcpy(to, from, bytes), cudaSuccess; }
 static inline cudaError_t cudaMemcpyAsync(void *to, const void *from, size_t bytes, int, cudaStream_t = nullptr) { return memcpy(to, from, bytes), cudaSuccess; }
 static inline cudaError_t cudaMemset(void *p, int v, size_t bytes) { return memset(p, v, bytes), cudaSuccess; }
@@ -344,17 +508,10 @@ static void gemm(cublasOperation_t opA, cublasOperation_t opB, long m, long n, l
 #pragma omp parallel for collapse(2) schedule(dynamic) if (!alone)
     for (long piece = 0; piece < pieces; piece++)
         for (long col = 0; col < across; col++) {
-            static thread_local struct Room {
-                float *p = nullptr;
-                size_t n = 0;
-                float *of(size_t k) {
-                    if (n < k) free(p), p = (float *)aligned_alloc(64, (n = k) * 4);
-                    return p;
-                }
-            } room;
+            static thread_local Kept kept;
             const long r0 = piece * rows_, c0 = col * NB, rs = std::min(rows_, m - r0);
             const int cs = std::min((long)NB, n - c0);
-            float *a = room.of((size_t)16 * KC + NB * KC + NB * (size_t)rows_), *b = a + 16 * KC, *c = b + NB * KC;
+            float *a = (float *)kept.of(((size_t)16 * KC + NB * KC + NB * (size_t)rows_) * 4), *b = a + 16 * KC, *c = b + NB * KC;
             if (beta == 0)
                 memset(c, 0, cs * rows_ * 4);
             else
@@ -384,6 +541,7 @@ static void gemm(cublasOperation_t opA, cublasOperation_t opB, long m, long n, l
 static inline cublasStatus_t cublasGemmEx(cublasHandle_t, cublasOperation_t opA, cublasOperation_t opB, int m, int n, int k, const void *, const void *A,
                                           cudaDataType ta, long lda, const void *B, cudaDataType tb, long ldb, const void *beta, void *C, cudaDataType tc, long ldc,
                                           cublasComputeType_t sums, int) {
+    if (B == BINS.C) return booked(n, (const __half *)A, (__half *)C), CUBLAS_STATUS_SUCCESS;  // the rows [n][m] from the bins that were noted
     const float keep = sums == CUBLAS_COMPUTE_16F ? __half2float(*(const __half *)beta) : *(const float *)beta;
     gemm(opA, opB, m, n, k, {(char *)A, ta, (size_t)lda}, {(char *)B, tb, (size_t)ldb}, keep, {(char *)C, tc, (size_t)ldc});
     return CUBLAS_STATUS_SUCCESS;

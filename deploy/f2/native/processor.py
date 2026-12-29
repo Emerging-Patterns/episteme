@@ -2,12 +2,14 @@
 the card's headers are replaced by that one, a kernel becomes a function that
 is given its block, the block's dimensions and its thread, and a launch,
 name<<<grid, block, shared>>>(arguments), a call of launch(), told whether the
-kernel's threads wait for each other. Every other line is left as it is.
+kernel's threads wait for each other, or of a function of that header's own
+(OWN). Every other line is left as it is.
 
     processor.py f2pass.cu f2pass.cpp"""
 import re, sys
 
 HEADERS = re.compile(r"#include <(cublas_v2|cuda_fp16|cuda_runtime)\.h>\n")
+OWN = {"coef_k": "bins", "rows_k": "finished"}  # kernels processor.h does its own way: launched as this function of its, given the grid and the kernel's arguments
 PLACE = "dim3 blockIdx, dim3 blockDim, dim3 threadIdx"  # what a kernel reads without naming it among its parameters
 
 
@@ -45,6 +47,10 @@ def processor(s):
     out, at = [], 0
     for m in re.finditer(r"\b(\w+)<<<(.*?)>>>\(", s, re.S):
         end, (grid, dim, *shared) = closed(s, m.end()), parts(m[2])
+        if m[1] in OWN:
+            out += [s[at:m.start()], "%s(%s, " % (OWN[m[1]], grid)]
+            at = m.end()
+            continue
         out += [s[at:m.start()], "launch<%s>(%s, %s, %s, [&](dim3 at_, dim3 thread_) { %s(at_, dim3(%s), thread_, %s; })" % (
             "true" if m[1] in waits else "false", grid, dim, shared[0] if shared else 0, m[1], dim, s[m.end():end])]
         at = end
