@@ -178,6 +178,10 @@ def Filter.shaped(text: String, pat: String) -> Bool:
     case _ _:
       False{}
 
+# True when the text is a full time, YYYY-MM-DDTHH:MM:SS.mmmZ
+def Filter.full(text: String) -> Bool:
+  Filter.shaped(text, "dddd-dd-ddTdd:dd:dd.dddZ")
+
 # the since of a date at midnight UTC, of a full time as it is, else None
 def Filter.since.if(day: Bool, full: Bool, +text: String) -> Maybe<&2, String>:
   match day full:
@@ -192,7 +196,7 @@ def Filter.since.if(day: Bool, full: Bool, +text: String) -> Maybe<&2, String>:
 # midnight UTC, YYYY-MM-DDTHH:MM:SS.mmmZ is kept, anything else is None
 def Filter.since(+text: String) -> Maybe<&2, String>:
   Filter.since.if(Filter.shaped(text, "dddd-dd-dd"),
-    Filter.shaped(text, "dddd-dd-ddTdd:dd:dd.dddZ"), text)
+    Filter.full(text), text)
 
 # the since read from a given value, or the refusal naming it
 def Filter.since.at(got: Maybe<&2, String>, +arg: String) -> Result<&2, &2, String, Maybe<&2, String>>:

@@ -42,7 +42,8 @@
 # `Excerpt.render` of the narrowed reads' merged excerpts and, when the run
 # is not whole (`Rank.whole`), also writes the excerpts of the reads before
 # the budget, each source's as `Excerpt.lines` (every line names its record, for
-# searching) to `runs/<ISO time>/<source with / as _>.md` (the
+# searching) to `runs/<ISO time>/<source with / as _>.md`, sources whose names
+# are then one in one file (laws/RunFilesHoldEverySource.bend; the
 # directory made with `mkdir` without `-p`, so a name in use is never shared:
 # `<ISO time>-1`, `-2`, ... up to 99 are tried next), each page after the
 # first that holds an excerpt (`Rank.rest` with 99 pages at most,
@@ -571,15 +572,15 @@ def Ask.recent(since: Maybe<&2, String>, ls: List<&2, St.Light>) -> List<&2, St.
     case Some{+at}:
       Ask.recent.go(ls, at)
 
-# write each source's excerpts to <source>.md under dir
-def Ask.files(srcs: List<&2, String>, +dir: String, +xs: List<&2, E.Ex>) -> IO(Unit):
-  match srcs:
+# write the run files named, each its sources' excerpts, under dir
+def Ask.files(names: List<&2, String>, +dir: String, +fs: List<&2, Rd.Filed>) -> IO(Unit):
+  match names:
     case Nil{}:
       IO.pure(Unit, Unit{})
-    case Con{+src, rest}:
+    case Con{+name, rest}:
       do IO<Unit>:
-        St.Store.put(dir ++ "/" ++ Rd.Read.file(src), E.Excerpt.lines(Rd.Read.of_source(src, xs)))
-        Ask.files(rest, dir, xs)
+        St.Store.put(dir ++ "/" ++ name, E.Excerpt.lines(Rd.Read.of_file(name, fs)))
+        Ask.files(rest, dir, fs)
 
 # base for idx 0, else base-<idx>
 def Ask.name(+base: String, +idx: U32) -> String:
@@ -639,7 +640,7 @@ def Ask.index(+all: List<&2, E.Ex>, pages: List<&2, List<&2, E.Ex>>) -> String:
   Rd.Read.index.pages(pages, 2n) ++ Rd.Read.index(Rd.Read.sources(all, []), all)
 
 # write the excerpts to run files under runs/<now>/: each source's excerpts
-# to <source>.md, the pages after the first to page-<k>.md and INDEX.md;
+# to its file (Read.file), the pages after the first to page-<k>.md and INDEX.md;
 # answers Read.more of the directory, some whether any excerpt is printed.
 # The files are written plainly (Store.put): the directory is this run's own
 # and is named only after all of them are written
@@ -650,7 +651,8 @@ def Ask.spill(some: Bool, +xs: List<&2, E.Ex>, +pages: List<&2, List<&2, E.Ex>>)
     St.Store.mkdir(runs)
     +dir : String <- Ask.claim(100n, runs ++ "/" ++ stamp, 0)
     St.Store.put(dir ++ "/INDEX.md", Ask.index(xs, pages))
-    Ask.files(Rd.Read.sources(xs, []), dir, xs)
+    +fs : List<&2, Rd.Filed> = Rd.Read.filed(xs)
+    Ask.files(Rd.Read.files(fs), dir, fs)
     Ask.pages(pages, dir, 2n)
     return Rd.Read.more(some, dir, String.drop(dir, 1n+String.length(runs)))
 

@@ -502,6 +502,36 @@ rc=0; "$bin" ingest records "$work/bad.jsonl" > /dev/null 2> "$work/err.txt" || 
 [ "$rc" = 1 ] || fail "records with a bad line exited $rc, not 1"
 grep -q 'line 2 is no record' "$work/err.txt" || fail "the bad line is not named: $(cat "$work/err.txt")"
 [ "$(batches)" = "$n" ] || fail "records with a bad line appended a batch"
+# so is a record whose source cannot name a directory: 256 bytes with / as
+# three, or a NUL; one of 255 is taken
+long=$(printf 'n/%.0s' $(seq 63))
+for src in "${long}abcd" "$(printf 'é%.0s' $(seq 128))" 'note\u0000x'; do
+  { rec 'note:x@four' 2000-01-01T00:00:00.004Z note:x 'Fine.'; rec long@1 2000-01-01T00:00:00.004Z "$src" 'Nowhere.'; } > "$work/bad.jsonl"
+  rc=0; "$bin" ingest records "$work/bad.jsonl" > /dev/null 2> "$work/err.txt" || rc=$?
+  [ "$rc" = 1 ] && grep -q 'line 2 is no record' "$work/err.txt" || fail "a source that cannot be a directory: exit $rc, $(cat "$work/err.txt")"
+  [ "$(batches)" = "$n" ] || fail "a source that cannot be a directory appended a batch"
+done
+rec long@1 2000-01-01T00:00:00.004Z "${long}abc" 'Just in.' > "$work/long.jsonl"
+"$bin" ingest records "$work/long.jsonl" > /dev/null || fail "a source of 255 bytes is not taken"
+# a log that holds such a record, as an earlier version left it, is packed
+# without it and stops nothing after it
+sed "s|${long}abc|${long}abcd|; s/long@1/long@2/" "$log/$(ls "$log" | tail -n 1)" > "$work/batch"
+cp "$work/batch" "$log/$(printf '%08d' $((n + 2))).jsonl"
+rec long@3 2000-01-01T00:00:00.005Z "${long}abc" 'After it.' > "$work/long.jsonl"
+"$bin" ingest records "$work/long.jsonl" > /dev/null 2> "$work/err.txt" || fail "an ingest after a source that cannot be a directory: $(cat "$work/err.txt")"
+grep -q '^episteme: skipped long@2: ' "$work/err.txt" || fail "the record passed over is not named: $(cat "$work/err.txt")"
+"$bin" sources > "$work/out.txt" 2>&1
+grep -q "^${long}abc " "$work/out.txt" && ! grep -q "abcd\|not packed" "$work/out.txt" || fail "sources after it: $(cat "$work/out.txt")"
+[ "$("$bin" show long@3 | tail -n 1)" = '#1: After it.' ] || fail "the record after it is not packed"
+fresh 8000 "a source that cannot be a directory"
+# and one whose time is 24 characters to a Z, but no time: it would sort
+# before or after every other, and --since keep or drop it wrongly
+for ts in '29/12/2026 07:01:02.123Z' '2026-12-29 07:01:02.123Z' '2026-12-29T7:01:02.1234Z'; do
+  n=$(batches); rec 'note:x@four' "$ts" note:x 'Fine.' > "$work/bad.jsonl"
+  rc=0; "$bin" ingest records "$work/bad.jsonl" > /dev/null 2> "$work/err.txt" || rc=$?
+  [ "$rc" = 1 ] && grep -q 'line 1 is no record' "$work/err.txt" || fail "the time $ts: exit $rc, $(cat "$work/err.txt")"
+  [ "$(batches)" = "$n" ] || fail "the time $ts appended a batch"
+done
 # show reads only the shards of the source an id names: with a log batch
 # unreadable it still finds a record, and still says a removed one is gone
 chmod 000 "$log/00000001.jsonl"

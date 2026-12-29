@@ -4,6 +4,14 @@ import ../../src/record.bend as R
 import ../../src/live.bend as L
 import ../../src/intake.bend as I
 
+# a text with each digit written 0
+def digits_as_0(str: String) -> String:
+  match str:
+    case SNil{}:
+      ""
+    case SCon{+chr, rest}:
+      SCon{Bool.pick(Char, Char.is_digit(chr), '0', chr), digits_as_0(rest)}
+
 # what the records give against the current records held, each on its own,
 # in order
 def each(+held: List<&2, R.Record>, xs: List<&2, R.Record>) -> List<&2, R.Record>:

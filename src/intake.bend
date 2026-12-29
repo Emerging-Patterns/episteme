@@ -13,6 +13,7 @@ import Base
 import ./para.bend as P
 import ./record.bend as R
 import ./live.bend as L
+import ./filter.bend as F
 import ezjson@1.6.0.0/main.bend as Json
 import ezjson@1.6.0.0/src/value.bend as Value
 
@@ -54,13 +55,12 @@ def Intake.body(+js: Value.Json) -> Maybe<&2, List<&2, P.Para>>:
   Intake.body.of(Json.has(js, "paras"), Json.has(js, "text"), js)
 
 # True when a record can be taken: it fits the log (Record.fits), its ts
-# has the form YYYY-MM-DDTHH:MM:SS.mmmZ (24 code points ending Z) and it is
-# no removal
+# has the form YYYY-MM-DDTHH:MM:SS.mmmZ, by which text order is time order,
+# and it is no removal
 def Intake.ok(+rec: R.Record) -> Bool:
   match rec:
     case R.Record{_id, +ts, _source, _author, _thread, _parent, _paras, _ptr}:
-      Bool.and(R.Record.fits(rec), Bool.and(Bool.and(Nat.is_eq(String.length(ts), 24n),
-        String.ends_with(ts, "Z")), Bool.not(L.Live.gone(rec))))
+      Bool.and(R.Record.fits(rec), Bool.and(F.Filter.full(ts), Bool.not(L.Live.gone(rec))))
 
 # the record when it can be taken, else None
 def Intake.keep(got: Maybe<&2, R.Record>) -> Maybe<&2, R.Record>:

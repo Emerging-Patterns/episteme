@@ -8,9 +8,211 @@ import ../laws/RecordsInputChanges.bend as Laws
 import ../laws/LiveKeepsLastVersion.bend as LK
 import ../laws/defs/CurrentRecords.bend as D2
 import ../laws/defs/InputRecords.bend as D1
+import ../laws/defs/ListMembership.bend as D3
+import ../laws/defs/Specification.bend as D4
+import ../src/filter.bend as F
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
+import ./lemmas/BoolFacts.bend as M4
+import ./lemmas/TextOrder.bend as M5
 import ./lemmas/CurrentFacts.bend as M1
 import ./lemmas/PackingSteps.bend as M2
 import ./lemmas/RecordsById.bend as M3
+
+# a pattern's code point as the texts that fit it have it, digits as 0
+def mark(+pc: Char) -> Char:
+  Bool.pick(Char, Char.is_eq(pc, 'd'), '0', Bool.pick(Char, Char.is_digit(pc), '0', pc))
+
+# a pattern as the texts that fit it are, digits as 0
+def marks(pat: String) -> String:
+  match pat:
+    case SNil{}:
+      ""
+    case SCon{+pc, more}:
+      SCon{mark(pc), marks(more)}
+
+# code points Char.is_eq calls equal are one
+def char_eq(a: Char, b: Char, e: {Char.is_eq(a, b) == True{} : Bool}) -> {a == b : Char}:
+  match a b:
+    case Chr{+x} Chr{+y}:
+      Equal.cong(U32, Char, n => Chr{n}, x, y, M5.u32_eq(x, y, M5.cmp_eq(U32.cmp(x, y), e)))
+
+# a code point that fits a pattern's, its digits as 0, is that one's mark
+def fits_mark(
+  b: Bool,
+  +ch: Char,
+  +pc: Char,
+  e: {F.Filter.fits.if(b, ch, pc) == True{} : Bool}
+) -> {Bool.pick(Char, Char.is_digit(ch), '0', ch)
+  == Bool.pick(Char, b, '0', Bool.pick(Char, Char.is_digit(pc), '0', pc)) : Char}:
+  match b:
+    case True{}:
+      %Equal.sym(Bool, Char.is_digit(ch), True{}, e) : {Bool.pick(Char, _, '0', ch) == '0' : Char}
+      {==}
+    case False{}:
+      %char_eq(ch, pc, e) : {Bool.pick(Char, Char.is_digit(ch), '0', ch)
+        == Bool.pick(Char, Char.is_digit(_), '0', _) : Char}
+      {==}
+
+# the first test of two passed one after the other
+def all_first(rest: Unit -> Bool, hit: Bool, e: {List.all.if(rest, hit) == True{} : Bool}) -> {hit == True{} : Bool}:
+  match hit:
+    case True{}:
+      {==}
+    case False{}:
+      e
+
+# the second test of two passed one after the other
+def all_rest(
+  rest: Unit -> Bool,
+  hit: Bool,
+  e: {List.all.if(rest, hit) == True{} : Bool}
+) -> {rest(Unit{}) == True{} : Bool}:
+  match hit:
+    case True{}:
+      e
+    case False{}:
+      Empty.absurd({rest(Unit{}) == True{} : Bool}, M4.clash(e))
+
+# a text that fits a pattern is the pattern's marks, its digits as 0
+def shaped_marks(
+  +text: String,
+  +pat: String,
+  +e: {F.Filter.shaped(text, pat) == True{} : Bool}
+) -> {D1.digits_as_0(text) == marks(pat) : String}:
+  match text pat:
+    case SNil{} SNil{}:
+      {==}
+    case SNil{} SCon{_pc, _more}:
+      Empty.absurd({D1.digits_as_0(SNil{}) == marks(SCon{_pc, _more}) : String}, M4.clash(e))
+    case SCon{_ch, _rest} SNil{}:
+      Empty.absurd({D1.digits_as_0(SCon{_ch, _rest}) == marks(SNil{}) : String}, M4.clash(e))
+    case SCon{+ch, +rest} SCon{+pc, +more}:
+      +one = all_first(_u => F.Filter.shaped(rest, more), F.Filter.fits.if(Char.is_eq(pc, 'd'), ch, pc), e)
+      +two = all_rest(_u => F.Filter.shaped(rest, more), F.Filter.fits.if(Char.is_eq(pc, 'd'), ch, pc), e)
+      %fits_mark(Char.is_eq(pc, 'd'), ch, pc, one)
+        : {SCon{Bool.pick(Char, Char.is_digit(ch), '0', ch), D1.digits_as_0(rest)} == SCon{_, marks(more)} : String}
+      %shaped_marks(rest, more, two)
+        : {SCon{Bool.pick(Char, Char.is_digit(ch), '0', ch), D1.digits_as_0(rest)}
+          == SCon{Bool.pick(Char, Char.is_digit(ch), '0', ch), _} : String}
+      {==}
+
+# True of no record, and of one that can be taken
+def oked(got: Maybe<&2, R.Record>) -> Bool:
+  match got:
+    case None{}:
+      True{}
+    case Some{rec}:
+      I.Intake.ok(rec)
+
+# a record kept when it can be taken is one that can
+def pick_oked(
+  b: Bool,
+  +rec: R.Record,
+  eb: {I.Intake.ok(rec) == b : Bool}
+) -> {oked(Bool.pick(Maybe<&2, R.Record>, b, Some{rec}, None{})) == True{} : Bool}:
+  match b:
+    case True{}:
+      eb
+    case False{}:
+      {==}
+
+# what a line keeps can be taken
+def keep_oked(got: Maybe<&2, R.Record>) -> {oked(I.Intake.keep(got)) == True{} : Bool}:
+  match got:
+    case None{}:
+      {==}
+    case Some{+rec}:
+      pick_oked(I.Intake.ok(rec), rec, {==})
+
+# the record of a parsed line can be taken
+def of_oked(got: Maybe<&2, Value.Json>) -> {oked(I.Intake.of(got)) == True{} : Bool}:
+  match got:
+    case None{}:
+      {==}
+    case Some{+js}:
+      keep_oked(R.Record.of.go(R.Record.full(js, "id"), R.Record.full(js, "ts"),
+        R.Record.full(js, "source"), I.Intake.opt(js, "author"), I.Intake.opt(js, "thread"),
+        I.Intake.opt(js, "parent"), I.Intake.body(js), I.Intake.opt(js, "ptr")))
+
+# the records read, none when a line was no record
+def read(res: Result<&2, &2, U32, List<&2, R.Record>>) -> List<&2, R.Record>:
+  match res:
+    case Fail{_bad}:
+      []
+    case Done{recs}:
+      recs
+
+# a record of those read is the first of them or one of the rest
+def cons_oked(
+  +rec: R.Record,
+  res: Result<&2, &2, U32, List<&2, R.Record>>,
+  +r: R.Record,
+  o: {I.Intake.ok(rec) == True{} : Bool},
+  h: D3.Elem(R.Record, r, read(I.Intake.cons(rec, res))),
+  ih: D3.Elem(R.Record, r, read(res)) -> {I.Intake.ok(r) == True{} : Bool}
+) -> {I.Intake.ok(r) == True{} : Bool}:
+  match res:
+    case Fail{_bad}:
+      Empty.absurd({I.Intake.ok(r) == True{} : Bool}, h)
+    case Done{_recs}:
+      match h:
+        case Inl{e}:
+          %Equal.sym(R.Record, r, rec, e) : {I.Intake.ok(_) == True{} : Bool}
+          o
+        case Inr{t}:
+          ih(t)
+
+# a line's record ahead of the rest's: each can be taken
+def line_oked(
+  got: Maybe<&2, R.Record>,
+  num: U32,
+  rest: Unit -> Result<&2, &2, U32, List<&2, R.Record>>,
+  +r: R.Record,
+  o: {oked(got) == True{} : Bool},
+  h: D3.Elem(R.Record, r, read(I.Intake.lines.if(got, num, rest))),
+  ih: D3.Elem(R.Record, r, read(rest(Unit{}))) -> {I.Intake.ok(r) == True{} : Bool}
+) -> {I.Intake.ok(r) == True{} : Bool}:
+  match got:
+    case None{}:
+      Empty.absurd({I.Intake.ok(r) == True{} : Bool}, h)
+    case Some{+rec}:
+      cons_oked(rec, rest(Unit{}), r, o, h, ih)
+
+# every record read from lines can be taken
+def lines_oked(
+  ls: List<&2, String>,
+  +num: U32,
+  +r: R.Record,
+  h: D3.Elem(R.Record, r, read(I.Intake.lines(ls, num)))
+) -> {I.Intake.ok(r) == True{} : Bool}:
+  match ls:
+    case Nil{}:
+      Empty.absurd({I.Intake.ok(r) == True{} : Bool}, h)
+    case Con{SNil{}, rest}:
+      lines_oked(rest, U32.inc(num), r, h)
+    case Con{SCon{+c, +t}, +rest}:
+      line_oked(I.Intake.line(SCon{c, t}), num, _u => I.Intake.lines(rest, U32.inc(num)), r,
+        of_oked(Json.parse(SCon{c, t})), h, x => lines_oked(rest, U32.inc(num), r, x))
+
+# a record that can be taken fits the log and has a time of the form
+def ok_timed(
+  +r: R.Record,
+  +o: {I.Intake.ok(r) == True{} : Bool}
+) -> Pair({R.Record.fits(r) == True{} : Bool}, {D1.digits_as_0(D4.rec.ts(r)) == "0000-00-00T00:00:00.000Z" : String}):
+  match r:
+    case R.Record{+id, +ts, +source, +author, +thread, +parent, +paras, +ptr}:
+      +rec = {R.Record{id, ts, source, author, thread, parent, paras, ptr} : R.Record}
+      +more = Bool.and(F.Filter.full(ts), Bool.not(L.Live.gone(rec)))
+      (M4.and_l(R.Record.fits(rec), more, o),
+        shaped_marks(ts, "dddd-dd-ddTdd:dd:dd.dddZ",
+          M4.and_l(F.Filter.full(ts), Bool.not(L.Live.gone(rec)), M4.and_r(R.Record.fits(rec), more, o))))
+
+def Laws.input_timed(ls, num, recs, r, e, h):
+  ok_timed(r, lines_oked(ls, num, r,
+    %Equal.sym(Result<&2, &2, U32, List<&2, R.Record>>, I.Intake.lines(ls, num), Done{recs}, e)
+      : D3.Elem(R.Record, r, read(_))
+    h))
 
 # the records by their ids beside the last of them are the tree of the
 # records and those no later one has the id of

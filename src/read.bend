@@ -924,9 +924,54 @@ def Read.more(printed: Bool, dir: String, name: String) -> String:
 def Read.page.file(k: Nat) -> String:
   String.concat(["page-", Nat.show(k), ".md"])
 
-# a source's run file: its name with every / as _, then .md
+# a source's name with every / as _
+def Read.slug(src: String) -> String:
+  match src:
+    case SNil{}:
+      ""
+    case SCon{+chr, rest}:
+      SCon{Bool.pick(Char, Char.is_eq(chr, '/'), '_', chr), Read.slug(rest)}
+
+# a source's name as its run file has it: its first 60 code points alone
+# when a file's name could not hold it all
+def Read.brief(src: String) -> String:
+  +name = Read.slug(src)
+  Bool.pick(String, Nat.is_le(R.Record.octets(name), 240n), name, String.take(name, 60n))
+
+# a file's name, with a _ ahead when it starts as INDEX.md or a page's does
+def Read.apart(taken: Bool, name: String) -> String:
+  match taken:
+    case True{}:
+      SCon{'_', name}
+    case False{}:
+      name
+
+# a source's run file: its name with every / as _, then .md. Two sources
+# may have one file (n:a/b and n:a_b), which then holds both
+# (laws/RunFilesHoldEverySource.bend)
 def Read.file(src: String) -> String:
-  String.join(String.split(src, '/'), "_") ++ ".md"
+  +name = Read.brief(src) ++ ".md"
+  Read.apart(Bool.or(String.starts_with(name, "INDEX"), String.starts_with(name, "page-")), name)
+
+# an excerpt beside its source's run file
+type Filed is Data:
+  Filed{file: String, ex: E.Ex}
+
+# excerpts, each beside its source's run file, in order
+def Read.filed(xs: List<&2, E.Ex>) -> List<&2, Filed>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{+x, rest}:
+      Filed{Read.file(E.Excerpt.source(E.Excerpt.rec(x))), x} <> Read.filed(rest)
+
+# the distinct run files of excerpts, sorted
+def Read.files(fs: List<&2, Filed>) -> List<&2, String>:
+  match fs:
+    case Nil{}:
+      []
+    case Con{Filed{file, _ex}, rest}:
+      S.Shard.insert(Read.files(rest), file)
 
 # the distinct sources of excerpts, sorted
 def Read.sources(xs: List<&2, E.Ex>, ys: List<&2, String>) -> List<&2, String>:
@@ -936,7 +981,7 @@ def Read.sources(xs: List<&2, E.Ex>, ys: List<&2, String>) -> List<&2, String>:
     case Con{x, rest}:
       Read.sources(rest, S.Shard.insert(ys, E.Excerpt.source(E.Excerpt.rec(x))))
 
-# x ahead of rest when it is of the source
+# x ahead of rest when it is of the source, or of the run file
 def Read.of_source.if(hit: Bool, ex: E.Ex, rest: List<&2, E.Ex>) -> List<&2, E.Ex>:
   match hit:
     case True{}:
@@ -952,6 +997,14 @@ def Read.of_source(+src: String, xs: List<&2, E.Ex>) -> List<&2, E.Ex>:
     case Con{+x, rest}:
       Read.of_source.if(String.eq(E.Excerpt.source(E.Excerpt.rec(x)), src), x,
         Read.of_source(src, rest))
+
+# the excerpts of one run file, in order
+def Read.of_file(+name: String, fs: List<&2, Filed>) -> List<&2, E.Ex>:
+  match fs:
+    case Nil{}:
+      []
+    case Con{Filed{file, ex}, rest}:
+      Read.of_source.if(String.eq(file, name), ex, Read.of_file(name, rest))
 
 # the ts of the last excerpt, or dflt
 def Read.last_ts(xs: List<&2, E.Ex>, dflt: String) -> String:

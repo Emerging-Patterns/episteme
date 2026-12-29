@@ -116,10 +116,11 @@ def Ingest.skip(fits: Bool, rec: R.Record) -> IO(Unit):
       match rec:
         case R.Record{id, _ts, _source, _author, _thread, _parent, _paras, _ptr}:
           IO.print_err("episteme: skipped " ++ id
-            ++ ": an empty id, ts or source, or a header longer than PARA_MAX")
+            ++ ": an empty id, ts or source, a header longer than PARA_MAX, or a source whose "
+            ++ "directory name is over 255 bytes or holds a NUL")
 
-# report, on stderr, each record ingest will not append because it does
-# not fit (R.Record.fits)
+# report, on stderr, each record ingest will not append or pack because it
+# does not fit (R.Record.fits)
 def Ingest.skipped(recs: List<&2, R.Record>) -> IO(Unit):
   match recs:
     case Nil{}:
@@ -321,7 +322,9 @@ def Ingest.pack(had: Maybe<&2, Had>, +cap: U32, bs: List<&2, St.Numbered>, +top:
 
 # pack left log batches from the one numbered num on, one at a time, in log
 # order: each is read, packed and the mark moved to it before the next is
-# read, so one batch at a time is in memory, never the log
+# read, so one batch at a time is in memory, never the log; a record an
+# earlier version appended that Record.fits refuses now is reported and
+# passed over
 def Ingest.batches(left: Nat, +num: U32, +cap: U32) -> IO(Unit):
   match left:
     case 0n:
@@ -330,7 +333,9 @@ def Ingest.batches(left: Nat, +num: U32, +cap: U32) -> IO(Unit):
       do IO<Unit>:
         path : String <- St.Store.batch.path(num)
         b : St.Batch <- St.Store.batch.file(path)
-        Ingest.pack(None{}, cap, [St.Numbered{num, St.Store.batch.recs(b)}], num)
+        +recs : List<&2, R.Record> = St.Store.batch.recs(b)
+        Ingest.skipped(recs)
+        Ingest.pack(None{}, cap, [St.Numbered{num, R.Record.fitting(recs)}], num)
         Ingest.batches(rest, U32.inc(num), cap)
 
 # the shards caught up with the left batches above the mark, when there are

@@ -55,7 +55,8 @@ def Records.parsed(res: Result<&2, &2, U32, List<&2, R.Record>>, +path: String) 
   match res:
     case Fail{num}:
       St.Store.die(List<&2, R.Record>, path ++ ": line " ++ U32.show(num)
-        ++ " is no record: it needs the strings id, ts (YYYY-MM-DDTHH:MM:SS.mmmZ) and source, "
+        ++ " is no record: it needs the strings id, ts (YYYY-MM-DDTHH:MM:SS.mmmZ) and source "
+        ++ "(at most 255 bytes, each of % / . counted as three, and no NUL), "
         ++ "paras or text with a paragraph, and no ptr removed")
     case Done{recs}:
       IO.pure(List<&2, R.Record>, recs)
