@@ -146,9 +146,10 @@ long f2_count(const char *text, long size, int n, const int *spans, void *out, l
 }
 
 // a question's BM25 (k1 1.2, b 0.75) over the paragraphs of several shards laid end to end, by their counts, into out,
-// a double a paragraph: only the paragraphs that hold a word of the question are visited, and a word it says twice is
-// counted twice
-void f2_bm25(int shards, const void *const *counts, const char *question, long size, double *out) {
+// a double a paragraph; and how much of the question each paragraph holds, into held: the sum over the words it has, each
+// weighed by how few of the shards have it. Only the paragraphs that hold a word of the question are visited, and a word
+// it says twice is counted twice
+void f2_bm25(int shards, const void *const *counts, const char *question, long size, double *out, double *held) {
     std::vector<Counts> of;
     std::vector<long> first;
     long n = 0, total = 0;
@@ -158,24 +159,25 @@ void f2_bm25(int shards, const void *const *counts, const char *question, long s
         for (int i = 0; i < of[s].head->paras; i++) total += of[s].length[i];
         n += of[s].head->paras;
     }
-    for (long i = 0; i < n; i++) out[i] = 0;
+    for (long i = 0; i < n; i++) out[i] = held[i] = 0;
     const double mean = (double)total / (n > 1 ? n : 1);
     std::vector<int> found(shards);  // the word's number in each shard, -1 where it has none
     std::vector<char> word(size);
     long at = 0, place = 0;
     read(question, size, &at, &place, size, word.data(), [&](uint64_t h) {
-        long holds = 0;
+        long holds = 0, have = 0;  // paragraphs, and shards
         for (int s = 0; s < shards; s++) {
             const uint64_t *a = of[s].hash, *b = a + of[s].head->words, *p = std::lower_bound(a, b, h);
             found[s] = p < b && *p == h ? (int)(p - a) : -1;
-            if (found[s] >= 0) holds += of[s].from[found[s] + 1] - of[s].from[found[s]];
+            if (found[s] >= 0) holds += of[s].from[found[s] + 1] - of[s].from[found[s]], have++;
         }
-        const double idf = log(1 + (n - holds + 0.5) / (holds + 0.5));
+        const double idf = log(1 + (n - holds + 0.5) / (holds + 0.5)), rare = log(1 + (shards - have + 0.5) / (have + 0.5));
         for (int s = 0; s < shards; s++) {
             if (found[s] < 0) continue;
             for (int j = of[s].from[found[s]]; j < of[s].from[found[s] + 1]; j++) {
                 const Place &p = of[s].place[j];
                 out[first[s] + p.para] += idf * p.times * 2.2 / (p.times + 1.2 * (0.25 + 0.75 * of[s].length[p.para] / mean));
+                held[first[s] + p.para] += rare;
             }
         }
     });
