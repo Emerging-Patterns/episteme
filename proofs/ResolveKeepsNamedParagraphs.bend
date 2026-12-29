@@ -225,8 +225,7 @@ def put_recs(
   +rec: R.Record,
   qs: List<&2, P.Para>,
   -xs: List<&2, E.Ex>
-) -> {D2.recs(E.Excerpt.put(rec, qs, xs))
-  == Laws.chosen.if(D2.full(qs), rec, D2.recs(xs)) : List<&2, R.Record>}:
+) -> {D2.recs(E.Excerpt.put(rec, qs, xs)) == Laws.chosen.if(D2.full(qs), rec, D2.recs(xs)) : List<&2, R.Record>}:
   match qs:
     case Nil{}:
       {==}

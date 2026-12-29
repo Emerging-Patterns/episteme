@@ -101,8 +101,7 @@ def asc_insert.at(
   +rest: List<&2, String>,
   e: {String.order(a, y) == c : Cmp},
   p: {D1.ascending.from(rest, y) == True{} : Bool}
-) -> {D1.ascending(S.Shard.insert.at(c, a, y, rest, S.Shard.insert(rest, a)))
-  == True{} : Bool}:
+) -> {D1.ascending(S.Shard.insert.at(c, a, y, rest, S.Shard.insert(rest, a))) == True{} : Bool}:
   match c:
     case LT{}:
       M3.and_tt(String.is_lt(a, y), D1.ascending.from(rest, y),

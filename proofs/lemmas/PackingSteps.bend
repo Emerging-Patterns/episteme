@@ -106,8 +106,7 @@ def step.next(t: S.Step) -> S.Open:
 def then_eta(
   t: S.Step,
   -k: S.Open -> List<&2, S.Open>
-) -> {S.Shard.then(t, k)
-  == List.append(&2, S.Open, step.out(t), k(step.next(t))) : List<&2, S.Open>}:
+) -> {S.Shard.then(t, k) == List.append(&2, S.Open, step.out(t), k(step.next(t))) : List<&2, S.Open>}:
   match t:
     case S.Step{_out, _next}:
       {==}

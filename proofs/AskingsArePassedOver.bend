@@ -72,8 +72,7 @@ def rest_labels(
   +q: List<&2, String>,
   +sh: S.Shard,
   ls: List<&2, String>
-) -> {Ec.Echo.rest(String, ls, Ec.Echo.hits(q, sh, ls)) == Laws.kept(q, sh, ls)
-    : List<&2, String>}:
+) -> {Ec.Echo.rest(String, ls, Ec.Echo.hits(q, sh, ls)) == Laws.kept(q, sh, ls) : List<&2, String>}:
   match ls:
     case Nil{}:
       {==}
@@ -91,8 +90,7 @@ def rest_ranks(
   +sh: S.Shard,
   ls: List<&2, String>,
   rks: List<&2, U32>
-) -> {Ec.Echo.rest(U32, rks, Ec.Echo.hits(q, sh, ls)) == Laws.kept_ranks(q, sh, ls, rks)
-    : List<&2, U32>}:
+) -> {Ec.Echo.rest(U32, rks, Ec.Echo.hits(q, sh, ls)) == Laws.kept_ranks(q, sh, ls, rks) : List<&2, U32>}:
   match ls rks:
     case Nil{} Nil{}:
       {==}

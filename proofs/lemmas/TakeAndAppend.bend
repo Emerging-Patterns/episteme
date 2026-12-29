@@ -17,8 +17,7 @@ def take_len.up(
   -t: String,
   -p: Nat,
   x: Exists(Nat, r => {Nat.add(String.length(String.take(t, p)), r) == p : Nat})
-) -> Exists(Nat, r =>
-  {Nat.add(String.length(String.take(SCon{h, t}, 1n+p)), r) == 1n+p : Nat}):
+) -> Exists(Nat, r =>{Nat.add(String.length(String.take(SCon{h, t}, 1n+p)), r) == 1n+p : Nat}):
   match x:
     case (r, e):
       (r, Equal.cong(Nat, Nat, y => 1n+y,

@@ -86,8 +86,7 @@ def hit_fin2(
   +ea: {Nat.add(ks, a) == i : Nat},
   +eb: {Nat.add(i, 1n+b) == ke : Nat},
   +eq: {Nat.add(ke, q) == String.length(T) : Nat}
-) -> Pair({Nat.is_le(U32.to_nat(s), i) == True{} : Bool},
-  {Nat.is_lt(i, U32.to_nat(e)) == True{} : Bool}):
+) -> Pair({Nat.is_le(U32.to_nat(s), i) == True{} : Bool}, {Nat.is_lt(i, U32.to_nat(e)) == True{} : Bool}):
   ((%Equal.sym(U32, s, U32.from_nat(ks), es)
       : {Nat.is_le(U32.to_nat(_), i) == True{} : Bool}
     %Equal.sym(Nat, U32.to_nat(U32.from_nat(ks)), ks,
@@ -340,8 +339,7 @@ def tiled_fin3(
   ed: {Nat.add(ks, d) == ke : Nat},
   pf: pfacts(T, P.Para{n, s, e, t}),
   r: Pair(Laws.tiled(T, ke, rest), nxt(T, ke, rest))
-) -> Pair(Laws.tiled(T, lo, Con{P.Para{n, s, e, t}, rest}),
-  {D1.blank(String.drop(T, lo)) == False{} : Bool}):
+) -> Pair(Laws.tiled(T, lo, Con{P.Para{n, s, e, t}, rest}), {D1.blank(String.drop(T, lo)) == False{} : Bool}):
   match pf:
     case (eo, (enb, (nob, f))):
       match r:
@@ -406,8 +404,7 @@ def tiled_fin2(
   ed: {Nat.add(ks, d) == ke : Nat},
   pf: pfacts(T, P.Para{n, s, e, t}),
   r: Pair(Laws.tiled(T, ke, rest), nxt(T, ke, rest))
-) -> Pair(Laws.tiled(T, lo, Con{P.Para{n, s, e, t}, rest}),
-  {D1.blank(String.drop(T, lo)) == False{} : Bool}):
+) -> Pair(Laws.tiled(T, lo, Con{P.Para{n, s, e, t}, rest}), {D1.blank(String.drop(T, lo)) == False{} : Bool}):
   match gE:
     case (G, (eG, (elG, ebG))):
       tiled_fin3(rest, T, n, s, e, t, lo, ks, ke, d, ets, ete, G, eG, elG, ebG, ed, pf, r)
@@ -433,8 +430,7 @@ def tiled_fin(
   +eq: {Nat.add(ke, q) == String.length(T) : Nat},
   pf: pfacts(T, P.Para{n, s, e, t}),
   r: Pair(Laws.tiled(T, ke, rest), nxt(T, ke, rest))
-) -> Pair(Laws.tiled(T, lo, Con{P.Para{n, s, e, t}, rest}),
-  {D1.blank(String.drop(T, lo)) == False{} : Bool}):
+) -> Pair(Laws.tiled(T, lo, Con{P.Para{n, s, e, t}, rest}), {D1.blank(String.drop(T, lo)) == False{} : Bool}):
   tiled_fin2(rest, T, n, s, e, t, lo, ks, ke, d,
     Equal.trans(Nat, U32.to_nat(s), U32.to_nat(U32.from_nat(ks)), ks,
       Equal.cong(U32, Nat, z => U32.to_nat(z), s, U32.from_nat(ks), es),
@@ -466,8 +462,7 @@ def tiled_fin0(
   qq: Exists(Nat, q => {Nat.add(ke, q) == String.length(T) : Nat}),
   pf: pfacts(T, P.Para{n, s, e, t}),
   r: Pair(Laws.tiled(T, ke, rest), nxt(T, ke, rest))
-) -> Pair(Laws.tiled(T, lo, Con{P.Para{n, s, e, t}, rest}),
-  {D1.blank(String.drop(T, lo)) == False{} : Bool}):
+) -> Pair(Laws.tiled(T, lo, Con{P.Para{n, s, e, t}, rest}), {D1.blank(String.drop(T, lo)) == False{} : Bool}):
   match dd:
     case (d, ed):
       match qq:

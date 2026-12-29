@@ -308,8 +308,7 @@ def mem_insert.at(
   +ins: List<&2, String>,
   e: {String.order(a, y) == c : Cmp},
   ih: {D1.mem(x, ins) == Bool.or(String.eq(x, a), D1.mem(x, rest)) : Bool}
-) -> {D1.mem(x, S.Shard.insert.at(c, a, y, rest, ins))
-  == Bool.or(String.eq(x, a), D1.mem(x, y <> rest)) : Bool}:
+) -> {D1.mem(x, S.Shard.insert.at(c, a, y, rest, ins)) == Bool.or(String.eq(x, a), D1.mem(x, y <> rest)) : Bool}:
   match c:
     case LT{}:
       {==}
@@ -434,8 +433,7 @@ def round_ch(
   es: {S.Shard.is(c, "/") == sl : Bool},
   ed: {S.Shard.is(c, ".") == d : Bool},
   ih: {S.Shard.undir.go(r, S.Plain{}) == Some{rest} : Maybe<&2, String>}
-) -> {S.Shard.undir.go(S.Shard.dir.ch(p, sl, d, c, r), S.Plain{}) == Some{SCon{c, rest}}
-  : Maybe<&2, String>}:
+) -> {S.Shard.undir.go(S.Shard.dir.ch(p, sl, d, c, r), S.Plain{}) == Some{SCon{c, rest}} : Maybe<&2, String>}:
   match p sl d:
     case True{} _ _:
       %Equal.sym(Maybe<&2, String>, S.Shard.undir.go(r, S.Plain{}), Some{rest}, ih)

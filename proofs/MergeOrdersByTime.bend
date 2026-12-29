@@ -54,8 +54,7 @@ def slot_rising_from.at(
   e1: {String.is_le(prev, D2.ex.ts(x)) == True{} : Bool},
   +e2: {Laws.rising.from(y <> rest, prev) == True{} : Bool},
   ih: rise_ih(x, y, rest)
-) -> {Laws.rising.from(E.Excerpt.slot.if(b, x, y, rest, _u => E.Excerpt.slot(x, rest)),
-  prev) == True{} : Bool}:
+) -> {Laws.rising.from(E.Excerpt.slot.if(b, x, y, rest, _u => E.Excerpt.slot(x, rest)), prev) == True{} : Bool}:
   match b:
     case True{}:
       M6.and_tt(String.is_le(prev, D2.ex.ts(x)),
@@ -109,8 +108,7 @@ def slot_rising.at(
   b: Bool,
   eb: {String.is_le(D2.ex.ts(x), D2.ex.ts(y)) == b : Bool},
   e: {Laws.rising(y <> rest) == True{} : Bool}
-) -> {Laws.rising(E.Excerpt.slot.if(b, x, y, rest, _u => E.Excerpt.slot(x, rest)))
-  == True{} : Bool}:
+) -> {Laws.rising(E.Excerpt.slot.if(b, x, y, rest, _u => E.Excerpt.slot(x, rest))) == True{} : Bool}:
   match b:
     case True{}:
       M6.and_tt(String.is_le(D2.ex.ts(x), D2.ex.ts(y)),
@@ -491,8 +489,7 @@ def gather_at(
   +g: List<&2, P.Para>,
   -h: Bool,
   ih: {D2.numbered(n, g) == h : Bool}
-) -> {D2.numbered(n, E.Excerpt.gather.if(b, ps, g))
-  == Bool.or(Bool.and(b, D2.numbered(n, ps)), h) : Bool}:
+) -> {D2.numbered(n, E.Excerpt.gather.if(b, ps, g)) == Bool.or(Bool.and(b, D2.numbered(n, ps)), h) : Bool}:
   match b:
     case True{}:
       %Equal.sym(Bool, D2.numbered(n, E.Excerpt.union(ps, g)),
@@ -594,8 +591,7 @@ def holds_ids.at(
   -s: Bool,
   -h: Bool,
   ih: {Bool.and(s, h) == h : Bool}
-) -> {Bool.and(Bool.or(a, s), Bool.or(Bool.and(a, nn), h))
-  == Bool.or(Bool.and(a, nn), h) : Bool}:
+) -> {Bool.and(Bool.or(a, s), Bool.or(Bool.and(a, nn), h)) == Bool.or(Bool.and(a, nn), h) : Bool}:
   match a:
     case True{}:
       {==}
@@ -849,8 +845,7 @@ def place_from.at(
   e1: {U32.is_lt(prev, D2.para.n(p)) == True{} : Bool},
   +e2: {Laws.climbing.from(q <> rest, prev) == True{} : Bool},
   ih: climb_ih(p, q, rest)
-) -> {Laws.climbing.from(E.Excerpt.place.at(c, p, q, rest, E.Excerpt.place(p, rest)),
-  prev) == True{} : Bool}:
+) -> {Laws.climbing.from(E.Excerpt.place.at(c, p, q, rest, E.Excerpt.place(p, rest)), prev) == True{} : Bool}:
   match c:
     case LT{}:
       M6.and_tt(U32.is_lt(prev, D2.para.n(p)),
@@ -917,8 +912,7 @@ def place_climbing.at(
   c: Cmp,
   ec: {U32.cmp(D2.para.n(p), D2.para.n(q)) == c : Cmp},
   e: {Laws.climbing(q <> rest) == True{} : Bool}
-) -> {Laws.climbing(E.Excerpt.place.at(c, p, q, rest, E.Excerpt.place(p, rest)))
-  == True{} : Bool}:
+) -> {Laws.climbing(E.Excerpt.place.at(c, p, q, rest, E.Excerpt.place(p, rest))) == True{} : Bool}:
   match c:
     case LT{}:
       %Equal.sym(Cmp, U32.cmp(D2.para.n(p), D2.para.n(q)), LT{}, ec)
@@ -1581,8 +1575,7 @@ def add_flat.at(
   +t: String,
   +r: List<&2, E.Ex>,
   +more: List<&2, E.Excerpt.Run()>
-) -> {flat(E.Excerpt.group.if(b, cur, t, r, more))
-  == cur <> List.append(&2, E.Ex, r, flat(more)) : List<&2, E.Ex>}:
+) -> {flat(E.Excerpt.group.if(b, cur, t, r, more)) == cur <> List.append(&2, E.Ex, r, flat(more)) : List<&2, E.Ex>}:
   match b:
     case True{}:
       {==}
@@ -1688,8 +1681,7 @@ def group_ok.add(
   ha: {D2.ascending(keys(rs)) == True{} : Bool},
   hk: keyed(rs),
   hr: {Laws.rising.from(flat(rs), D2.ex.ts(cur)) == True{} : Bool}
-) -> Pair({D2.ascending(keys(E.Excerpt.group.add(cur, rs))) == True{} : Bool},
-  keyed(E.Excerpt.group.add(cur, rs))):
+) -> Pair({D2.ascending(keys(E.Excerpt.group.add(cur, rs))) == True{} : Bool}, keyed(E.Excerpt.group.add(cur, rs))):
   match rs:
     case Nil{}:
       ({==}, ((Equal.sym(String, E.Excerpt.ts(E.Excerpt.rec(cur)), D2.ex.ts(cur),
@@ -1723,8 +1715,7 @@ def group_ok.ih(
   +rest: List<&2, E.Ex>,
   h: {Laws.rising.from(rest, D2.ex.ts(x)) == True{} : Bool},
   ih: Pair({D2.ascending(keys(E.Excerpt.group(rest))) == True{} : Bool}, keyed(E.Excerpt.group(rest)))
-) -> Pair({D2.ascending(keys(E.Excerpt.group(x <> rest))) == True{} : Bool},
-  keyed(E.Excerpt.group(x <> rest))):
+) -> Pair({D2.ascending(keys(E.Excerpt.group(x <> rest))) == True{} : Bool}, keyed(E.Excerpt.group(x <> rest))):
   match ih:
     case (ha, hk):
       group_ok.add(x, E.Excerpt.group(rest), ha, hk,
@@ -2221,8 +2212,7 @@ def only_app.at(
   -y: List<&2, E.Ex>,
   -z: List<&2, E.Ex>,
   e: {x == List.append(&2, E.Ex, y, z) : List<&2, E.Ex>}
-) -> {List.filter.put(E.Ex, a, x, b)
-  == List.append(&2, E.Ex, List.filter.put(E.Ex, a, y, b), z) : List<&2, E.Ex>}:
+) -> {List.filter.put(E.Ex, a, x, b) == List.append(&2, E.Ex, List.filter.put(E.Ex, a, y, b), z) : List<&2, E.Ex>}:
   match b:
     case True{}:
       Equal.cong(List<&2, E.Ex>, List<&2, E.Ex>, w => a <> w, x,
