@@ -2,6 +2,7 @@
 # `bend PROOF.bend` prints exactly `ALL PROOFS CHECK` as its first line.
 import Base
 import ./LAWS.bend as Laws
+import ./proofs/AnswerOutlivesItsRunFiles.bend as PAnswerOutlivesItsRunFiles
 import ./proofs/AskingsArePassedOver.bend as PAskingsArePassedOver
 import ./proofs/AuthorKeepsNamedAuthors.bend as PAuthorKeepsNamedAuthors
 import ./proofs/BareDotIsNoSource.bend as PBareDotIsNoSource
@@ -57,6 +58,7 @@ import ./proofs/NoSinceChangesNothing.bend as PNoSinceChangesNothing
 import ./proofs/NoticeAnswerTellsReads.bend as PNoticeAnswerTellsReads
 import ./proofs/NumberIdsFail.bend as PNumberIdsFail
 import ./proofs/OnlyTheLastShardIsOpen.bend as POnlyTheLastShardIsOpen
+import ./proofs/OnlyWhatIsThereIsTaken.bend as POnlyWhatIsThereIsTaken
 import ./proofs/OrderedTakesFirstRead.bend as POrderedTakesFirstRead
 import ./proofs/OtherSourceNotRecalled.bend as POtherSourceNotRecalled
 import ./proofs/OverlapIsRecalled.bend as POverlapIsRecalled

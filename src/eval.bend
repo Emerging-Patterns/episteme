@@ -240,6 +240,14 @@ def Eval.per(cfg: St.Config) -> Nat:
     case St.Config{_tokens, per, _pool, _budget, _depth}:
       U32.to_nat(per)
 
+# the run's directory, or stop with why it could not be made
+def Eval.dir(made: Result<&2, &2, String, String>) -> IO(String):
+  match made:
+    case Done{dir}:
+      IO.pure(String, dir)
+    case Fail{why}:
+      St.Store.die(String, why)
+
 # score every question, write runs/eval-<label>-<time>/report.json, print
 # the totals row
 def Eval.go(+cfg: St.Config, qs: List<&2, Q>, +label: String) -> IO(U32):
@@ -248,7 +256,8 @@ def Eval.go(+cfg: St.Config, qs: List<&2, Q>, +label: String) -> IO(U32):
     stamp : String <- Sys.time.now_iso()
     +runs : String <- St.Store.path("runs")
     St.Store.mkdir(runs)
-    +dir : String <- A.Ask.claim(100n, runs ++ "/eval-" ++ label ++ "-" ++ stamp, 0)
+    made : Result<&2, &2, String, String> <- A.Ask.claim(100n, runs ++ "/eval-" ++ label ++ "-" ++ stamp, 0)
+    +dir : String <- Eval.dir(made)
     +per : Nat = Eval.per(cfg)
     St.Store.save(dir ++ "/report.json", Sc.Score.report(label, rows, per) ++ "\n")
     IO.print_err(dir)

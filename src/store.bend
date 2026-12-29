@@ -301,16 +301,24 @@ def Store.save.in(+dir: String, +name: String, +text: String) -> IO(Unit):
     res : Result<&1, &1, U32 & String, Unit> <- Sys.file.save(dir ++ "/" ++ name, text)
     Store.save.again(res, dir, name, text)
 
-# write a file that nothing reads before this command names it, or stop: no
-# temporary file, no flush and no rename. A run's files lie in a directory
+# what writing the file at path came to: nothing, or why it was not written
+def Store.wrote(res: Result<&1, &1, U32 & String, Unit>, path: String) -> Result<&2, &2, String, Unit>:
+  match res:
+    case Fail{(code, why)}:
+      Fail{Sys.err.os(code, why, path)}
+    case Done{_u}:
+      Done{Unit{}}
+
+# write a file that nothing reads before this command names it, or say why
+# not: no temporary file, no flush and no rename. A run's files lie in a directory
 # the run alone made and are named only once all are written, so no reader
 # sees one half written, and a run cut short leaves a directory nothing
 # names; saved as the store's own files are, each cost a flush to the disk,
 # a second and more of a question that writes thirty
-def Store.put(+path: String, text: String) -> IO(Unit):
-  do IO<Unit>:
+def Store.put(+path: String, text: String) -> IO(Result<&2, &2, String, Unit>):
+  do IO<Result<&2, &2, String, Unit>>:
     res : Result<&1, &1, U32 & String, Unit> <- Sys.file.write(path, text)
-    Store.saved(res, path)
+    return Store.wrote(res, path)
 
 # the exit code of an ingest refused because another holds the lock:
 # EX_TEMPFAIL, so a caller can tell it from a failure and try again
