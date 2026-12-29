@@ -276,3 +276,15 @@ def Tele.line(
   +xs: List<&2, E.Ex>
 ) -> String:
   Tele.line.with(q, all, Tele.counts(all), hits, Tele.counts(hits), names, rs, xs)
+
+# --- the file ---
+
+# what goes ahead of a line put at the end of a file, by the file's last
+# octet, none of an empty file: nothing after a whole line, else the line
+# feed that ends what a write cut short left
+def Tele.gap(last: List<&2, U32>) -> String:
+  match last:
+    case Nil{}:
+      ""
+    case Con{end, _rest}:
+      Bool.pick(String, U32.is_eq(end, 10), "", "\n")

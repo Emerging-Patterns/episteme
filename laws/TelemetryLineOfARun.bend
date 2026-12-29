@@ -22,6 +22,13 @@
 # A shard with no read is not ok, with ms and labels 0. The example pins
 # the field names and their order.
 #
+# The line is on a line of its own whatever the file holds: a machine that
+# lost power in a write leaves half a line, or NULs, at the end, and the next
+# line put right behind it was lost with it. `Tele.gap(last)` goes ahead of
+# the line, by the file's last octet: with it the file ends with a line feed,
+# or is empty, before the line begins (`gap_ends_the_line`), and after a
+# whole line it is nothing (`gap_after_a_whole_line`).
+#
 # The paragraph counts are given to `Tele.line.with` beside the shards, so
 # that a shard the question did not read from its file is listed with
 # the count its source's sizes file holds (src/store.bend); `Tele.line` is
@@ -79,3 +86,43 @@ law tele_counts:
     == T.Tele.line.with(T.Asked{ts, via, question, filter, since, who, ms, code, why}, all,
       T.Tele.counts(all), hits, T.Tele.counts(hits), names, rs, xs)
     : String}
+
+# the octets of a text of ASCII
+def codes(str: String) -> List<&2, U32>:
+  match str:
+    case SNil{}:
+      []
+    case SCon{chr, rest}:
+      Char.to_u32(chr) <> codes(rest)
+
+# the last of a file's octets, none of an empty one
+def last(file: List<&2, U32>) -> List<&2, U32>:
+  match file:
+    case Nil{}:
+      []
+    case Con{end, Nil{}}:
+      [end]
+    case Con{_oct, Con{next, rest}}:
+      last(next <> rest)
+
+# True when a file is empty or ends with a line feed
+def whole(file: List<&2, U32>) -> Bool:
+  match file:
+    case Nil{}:
+      True{}
+    case Con{end, Nil{}}:
+      U32.is_eq(end, 10)
+    case Con{_oct, Con{next, rest}}:
+      whole(next <> rest)
+
+# LAW: with the gap for its last octet put behind it, a file is empty or
+# ends with a line feed, whatever it held
+law gap_ends_the_line:
+  for +file: List<&2, U32>
+  {whole(List.append(&2, U32, file, codes(T.Tele.gap(last(file))))) == True{} : Bool}
+
+# LAW: a file that does already has nothing put behind it
+law gap_after_a_whole_line:
+  for +file: List<&2, U32>
+  for e: {whole(file) == True{} : Bool}
+  {T.Tele.gap(last(file)) == "" : String}
