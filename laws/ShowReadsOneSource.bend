@@ -20,7 +20,8 @@
 # with fewer than 2^32 paragraphs that each have one. So a changed record
 # keeping its place in the shards changes nothing `show` prints. While the
 # shards miss the log's last batches, as while an ingest runs, `show` reads
-# those batches too, and what they say of the id is the last word on it
+# those batches too, one line in memory at a time for the source's records
+# with the id, and what they say of it is the last word on it
 # (`Live.latest`, `show_waiting`). Every other id, and one its source does not
 # hold, is looked up where an ingest noted its lines
 # (laws/ShowFindsAnyId.bend, laws/ShowFindsWhatASourceHolds.bend).

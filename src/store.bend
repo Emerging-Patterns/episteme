@@ -764,19 +764,6 @@ def Store.batch.file(+file: String) -> IO(Batch):
 type Numbered is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
   Numbered{num: U32, recs: List<&2, R.Record>}
 
-# the records of the log batches from the one numbered num on, left of them,
-# in log order
-def Store.waiting(left: Nat, +num: U32) -> IO(List<&2, R.Record>):
-  match left:
-    case 0n:
-      IO.pure(List<&2, R.Record>, [])
-    case 1n+rest:
-      do IO<List<&2, R.Record>>:
-        path : String <- Store.batch.path(num)
-        b : Batch <- Store.batch.file(path)
-        more : List<&2, R.Record> <- Store.waiting(rest, U32.inc(num))
-        return List.append(&2, R.Record, Store.batch.recs(b), more)
-
 # the directory of the shards of one size
 def Store.dir(chars: U32) -> IO(String):
   Store.path("shards/" ++ U32.show(chars))

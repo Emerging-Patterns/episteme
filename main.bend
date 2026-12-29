@@ -58,6 +58,7 @@ import ./src/record.bend as R
 import ./src/shard.bend as S
 import ./src/excerpt.bend as E
 import ./src/live.bend as L
+import ./src/ids.bend as I
 import ./src/packed.bend as K
 import ./src/store.bend as St
 import ./src/ingest.bend as In
@@ -253,18 +254,23 @@ def show.find(+wants: List<&2, Cl.Want>) -> IO(Maybe<&2, Cl.Got>):
     finds : List<&2, Maybe<&2, R.Record>> <- show.finds(wants)
     return Cl.Cli.chosen(wants, finds)
 
-# the record a source has for each of the ids wanted, among those its shards
-# hold and the ones of the log's batches not packed yet
+# the record the source named has for each of the ids wanted, among those its
+# shards hold and the ones of the log's batches not packed yet, which are asked
+# for the id one line in memory at a time: they may be most of the log
 def show.near(
   wants: List<&2, Cl.Want>,
-  +waiting: List<&2, R.Record>,
+  +named: String,
+  +waiting: List<&2, I.Asked>,
   +held: List<&2, R.Record>
-) -> List<&2, Maybe<&2, R.Record>>:
+) -> IO(List<&2, Maybe<&2, R.Record>>):
   match wants:
     case Nil{}:
-      []
-    case Con{Cl.Want{id, _num}, rest}:
-      L.Live.latest(id, waiting, held) <> show.near(rest, waiting, held)
+      IO.pure(List<&2, Maybe<&2, R.Record>>, [])
+    case Con{Cl.Want{+id, _num}, rest}:
+      do IO<List<&2, Maybe<&2, R.Record>>>:
+        recs : List<&2, R.Record> <- St.Store.versions(waiting, id)
+        more : List<&2, Maybe<&2, R.Record>> <- show.near(rest, named, waiting, held)
+        return L.Live.latest(id, S.Shard.only(named, recs), held) <> more
 
 # got, else the first of the wanted that the log has
 def show.or(got: Maybe<&2, Cl.Got>, wants: List<&2, Cl.Want>) -> IO(Maybe<&2, Cl.Got>):
@@ -285,10 +291,11 @@ def show.lookup(src: Maybe<&2, String>, +cap: U32, +wants: List<&2, Cl.Want>) ->
       do IO<Maybe<&2, Cl.Got>>:
         +mark : U32 <- St.Store.mark(cap)
         left : U32 <- St.Store.left(mark)
-        waiting : List<&2, R.Record> <- St.Store.waiting(U32.to_nat(left), U32.inc(mark))
         dir : String <- St.Store.src(cap, named)
         ss : List<&2, S.Shard> <- St.Store.held(dir)
-        show.or(Cl.Cli.chosen(wants, show.near(wants, S.Shard.only(named, waiting), L.Live.held(ss))), wants)
+        near : List<&2, Maybe<&2, R.Record>> <- show.near(wants, named,
+          I.Ids.asks(U32.to_nat(U32.add(mark, left)), mark, []), L.Live.held(ss))
+        show.or(Cl.Cli.chosen(wants, near), wants)
 
 # the first of the wanted, or the refusal when an argument wants nothing
 def show.want(wants: List<&2, Cl.Want>, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):

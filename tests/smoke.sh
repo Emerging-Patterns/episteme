@@ -715,6 +715,11 @@ of_b() { [ "$(shown chat:b@n | tail -n 1)" = '#1: Of b.' ] || fail "an id in the
 of_b packed
 rm -rf "$EPISTEME_HOME/shards"; cp -r "$work/before" "$EPISTEME_HOME/shards"
 of_b waiting
+# of which no more than its lines with the id are parsed: they may be most of
+# the log, as while a reshard runs
+late=$(ls "$log"/*.jsonl | tail -n 1); cp "$late" "$work/late"; echo 'no record' >> "$late"
+of_b "beside a line waiting that is no record"
+cp "$work/late" "$late"
 "$bin" ingest 2> /dev/null
 cp -r "$ids" "$work/ids.held"
 "$bin" ingest records --complete "$work/m4.jsonl" > "$work/recs.txt"
