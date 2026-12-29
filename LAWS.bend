@@ -134,6 +134,7 @@ import ./laws/ShardsAreReadSideBySide.bend as ShardsAreReadSideBySide
 import ./laws/ShardsCoverEveryParagraph.bend as ShardsCoverEveryParagraph
 import ./laws/ShardSourcesSorted.bend as ShardSourcesSorted
 import ./laws/ShardsGiveBackRecords.bend as ShardsGiveBackRecords
+import ./laws/ShowFindsAnyId.bend as ShowFindsAnyId
 import ./laws/ShowFindsRecordAndParagraphs.bend as ShowFindsRecordAndParagraphs
 import ./laws/ShowReadsOneSource.bend as ShowReadsOneSource
 import ./laws/ShowReadsRunFiles.bend as ShowReadsRunFiles

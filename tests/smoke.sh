@@ -11,7 +11,8 @@
 # second ingest refused, the lock removed after a failed one), ask (with
 # and without --since), its telemetry line and eval without readers, and
 # changes and removals (a changed record keeps its place), an id that is
-# none, and records on a pipe. Each ingest case ends with no id twice in the log,
+# none, records on a pipe, and ids that name no source, found by their notes
+# or without them. Each ingest case ends with no id twice in the log,
 # but the records', whose changes reuse ids, and
 # shards byte for byte as a reshard writes them. EPISTEME
 # names the binary (default bin/episteme, built with
@@ -357,6 +358,18 @@ grep -q '^#2: The door is shut.$' "$work/out.txt" || fail "show printed: $(cat "
 "$bin" show 'note:y@k' > "$work/out.txt" || fail "show of a record with paras failed"
 grep -q '^#1: abcd$' "$work/out.txt" || fail "show of paras: $(cat "$work/out.txt")"
 grep -q '^pointed line$' "$work/out.txt" || fail "show did not resolve the pointer: $(cat "$work/out.txt")"
+# a file of a hundred megabytes is not read into memory for one line of it
+{ yes "$(printf 'x%.0s' $(seq 99))" | head -n 999999; printf 'pointed line\nlast line'; } > "$work/ptr.txt" || true
+for at in 1 1000000 1000001 1000002; do
+  printf '{"id":"note:p@%s","ts":"1999-01-01T00:00:00.000Z","source":"note:p","text":"p","ptr":"file:%s:%s"}\n' "$at" "$work/ptr.txt" "$at"
+done > "$work/p.jsonl"
+"$bin" ingest records "$work/p.jsonl" > /dev/null
+for at in 1 1000000 1000001 1000002; do
+  "$bin" show "note:p@$at" > "$work/out.txt" || fail "show of line $at of a long file exited $?"
+  tail -n +4 "$work/out.txt"
+done > "$work/lines.txt"
+[ "$(cut -c1-12 "$work/lines.txt" | tr '\n' ,)" = 'xxxxxxxxxxxx,pointed line,last line,,' ] || fail "lines of a long file: $(cut -c1-80 "$work/lines.txt")"
+echo 'pointed line' > "$work/ptr.txt"
 n=$(batches)
 "$bin" ingest records - < "$work/in1.jsonl" > "$work/recs.txt"
 [ "$(grep -c ': 0 records$' "$work/recs.txt")" = 2 ] || fail "the same records again gave: $(cat "$work/recs.txt")"
@@ -521,5 +534,101 @@ for n in 1 2 3 4 5 6; do "$bin" show "cut:x@$n"; done | grep -a '^#1: ' > "$work
 cmp -s "$work/out.txt" "$work/want.txt" || fail "a character lying across two reads: $(cat "$work/out.txt")"
 "$bin" ingest records --complete "$work/cuts.jsonl" > "$work/recs.txt"
 [ "$(cat "$work/recs.txt")" = "cut:x: 0 records" ] || fail "a pipe's records are not the file's: $(cat "$work/recs.txt")"
+
+# ids that name no source: each gives the record of the last batch that has
+# it, and none when that is a removal, read at the place an ingest noted
+export EPISTEME_HOME=$work/ids
+log=$EPISTEME_HOME/log
+ids=$EPISTEME_HOME/ids
+mkdir -p "$EPISTEME_HOME"
+config 100
+say() { rec "$1" 2026-01-01T00:00:00.000Z "$2" "$3"; }
+shown() { for id in "$@"; do "$bin" show "$id" 2>&1 || echo "exit $?"; done; }
+none() { echo "episteme: no record $1"; echo "exit 1"; }
+[ "$(shown m1)" = "$(none m1)" ] || fail "an id of an empty store: $(shown m1)"
+{ say m1 chat:a 'The first.'; say m2 chat:a 'The second.'; say 'm\"3\u00e9' chat:a 'Caf\u00e9 \ud83d\ude00.'
+  say m4 chat:a 'The fourth.'; say m5 chat:a 'The fifth.'; say none:such@6 chat:a 'The sixth.'
+  say m7 chat:a "$(printf 'tide%.0s' $(seq 40000))"; say m8 chat:a 'The eighth, d\u00f9sk \ud83d\ude00.'; } > "$work/m1.jsonl"
+{ grep -v '"m[4]"' "$work/m1.jsonl" | sed 's/The second/The changed/'; } > "$work/m2.jsonl"
+say m5 chat:b 'The fifth moved.' > "$work/m3.jsonl"
+"$bin" ingest records "$work/m1.jsonl" > /dev/null
+grep -q '^#1: The fourth.$' <<< "$(shown m4)" || fail "a record of an id that names no source: $(shown m4)"
+"$bin" ingest records --complete "$work/m2.jsonl" > /dev/null
+cp -r "$ids" "$work/ids.before"
+"$bin" ingest records "$work/m3.jsonl" > /dev/null
+said() {
+  local got
+  got=$(shown m1 m2 'm"3é' m5 none:such@6 m8 | grep -a '^#1: ' | tr '\n' ' ')
+  [ "$got" = '#1: The first. #1: The changed. #1: Café 😀. #1: The fifth moved. #1: The sixth. #1: The eighth, dùsk 😀. ' ] || fail "$1: $got"
+  [ "$(shown m5 | head -n 1)" = '## chat:b' ] || fail "$1: a record that moved: $(shown m5)"
+  [ "$(shown m7 | wc -c)" -gt 160000 ] || fail "$1: a long record: $(shown m7 | head -c 200)"
+  [ "$(shown m4 m)" = "$(none m4; none m)" ] || fail "$1: a removed record and none: $(shown m4 m)"
+}
+said "ids that name no source"
+# no batch without the id is read
+chmod 000 "$log/00000002.jsonl" "$log/00000003.jsonl"
+[ "$(shown m4x m)" = "$(none m4x; none m)" ] || fail "an id that is nowhere: $(shown m4x m)"
+chmod 644 "$log/00000002.jsonl" "$log/00000003.jsonl"; chmod 000 "$log/00000001.jsonl"
+[ "$(shown m2 m5 | grep -c '^#1: ')" = 2 ] || fail "ids of later batches: $(shown m2 m5)"
+chmod 644 "$log/00000001.jsonl"
+# and of the batch that has it one line, not a later one that says it is it
+cp "$log/00000001.jsonl" "$work/batch"
+sed -i 's/^{"id":"m8"/{"id":"m1"/' "$log/00000001.jsonl"
+grep -q '^#1: The first.$' <<< "$(shown m1)" || fail "more than the line of an id was read: $(shown m1)"
+sed 's/^{"id":"m8"/{"id":"m7"/' "$work/batch" > "$log/00000001.jsonl"
+[ "$(shown m7 | wc -c)" -gt 160000 ] || fail "more than the long line of an id was read: $(shown m7 | head -c 200)"
+cp "$work/batch" "$log/00000001.jsonl"
+# an ingest cut short before its batch was noted, and before anything was
+cp -r "$ids" "$work/ids.after"
+rm -rf "$ids"; cp -r "$work/ids.before" "$ids"
+said "a batch not noted yet"
+rm -rf "$ids"
+said "no batch noted"
+"$bin" ingest 2> "$work/err.txt"
+[ "$(cat "$work/err.txt")" = "episteme: noting the ids of log batches 1 to 3" ] || fail "an ingest that notes the log said: $(cat "$work/err.txt")"
+diff -r "$work/ids.after" "$ids" || fail "the notes of an ingest cut short differ"
+said "batches noted by the next ingest"
+# and one killed while it packs a source again: show finds what its batch
+# holds, and the next ingest notes it as one that was not killed does
+for how in whole killed; do cp -r "$EPISTEME_HOME" "$work/$how"; done
+say m2 chat:a 'The changed again.' > "$work/m6.jsonl"
+EPISTEME_HOME=$work/whole "$bin" ingest records "$work/m6.jsonl" > /dev/null
+rm -f "$work/bin"/*
+printf '#!/bin/sh\ncase $1 in --exchange) kill -9 $PPID ;; esac\nexit 1\n' > "$work/bin/mv"
+chmod +x "$work/bin/mv"
+rc=0; EPISTEME_HOME=$work/killed PATH=$work/bin:$PATH "$bin" ingest records "$work/m6.jsonl" > /dev/null 2>&1 || rc=$?
+[ "$rc" = 137 ] || fail "an ingest of a changed record killed before the exchange exited $rc"
+again() { [ "$(EPISTEME_HOME=$work/killed shown m2 | tail -n 1)" = '#1: The changed again.' ] || fail "a record of $1: $(EPISTEME_HOME=$work/killed shown m2)"; }
+again "an ingest killed as it packs a source again"
+rmdir "$work/killed/lock"
+EPISTEME_HOME=$work/killed "$bin" ingest 2> /dev/null
+again "the ingest after one killed"
+diff -r "$work/whole/ids" "$work/killed/ids" || fail "the notes after an ingest killed as it packs a source again"
+# many notes go on the shelves; a shelf that is lost or cut short is not
+# taken at its word, and a reshard writes them all again
+seq 8100 | awk '{printf "{\"id\":\"n%d\",\"ts\":\"2026-01-01T00:00:00.000Z\",\"source\":\"chat:c\",\"text\":\"Note %d.\"}\n", $1, $1}' > "$work/n.jsonl"
+"$bin" ingest records "$work/n.jsonl" > /dev/null
+[ "$(ls "$ids" | wc -l)" = 65 ] && [ "$(wc -l < "$ids/noted")" = 2 ] || fail "8,100 records gave the notes $(ls "$ids")"
+said "notes on shelves"
+# an ingest cut short once the shelves were written and before that was said
+cp "$ids/noted" "$work/noted"; cp "$work/ids.after/noted" "$ids/noted"; cp -r "$ids" "$work/ids.cut"
+said "shelves nothing says are written"
+"$bin" ingest 2> /dev/null
+diff -r "$work/ids.cut" "$ids" -x noted && cmp "$work/noted" "$ids/noted" || fail "the notes after shelves nothing says are written"
+say m8 chat:b 'The eighth, d\u00f9sk \ud83d\ude00.' > "$work/m4.jsonl"
+"$bin" ingest records "$work/m4.jsonl" > /dev/null
+[ "$(wc -l < "$ids/noted")" = 3 ] || fail "a batch after the shelves were written: $(cat "$ids/noted")"
+[ "$(shown n1 n77 n8100 n8101 | grep -v '^###* ')" = "$(printf '#1: Note 1.\n#1: Note 77.\n#1: Note 8100.\n'; none n8101)" ] || fail "records of many: $(shown n1 n77 n8100 n8101)"
+said "notes on shelves and on none"
+cp -r "$ids" "$work/ids.shelves"
+for lost in 'rm' 'truncate -s 0' 'truncate -s -9'; do
+  rm -rf "$ids"; cp -r "$work/ids.shelves" "$ids"
+  for shelf in "$ids"/[0-9]*; do $lost "$shelf"; done
+  said "shelves after $lost"
+  [ "$(shown n77 n8101 | grep -v '^###* ')" = "$(echo '#1: Note 77.'; none n8101)" ] || fail "records of many after $lost: $(shown n77 n8101)"
+done
+"$bin" ingest --reshard > /dev/null 2>&1
+said "notes written again"
+[ "$(cat "$ids"/[0-9]* "$ids/noted" | grep ' .* ' | sort)" = "$(cat "$work/ids.shelves"/* | grep ' .* ' | sort)" ] || fail "a reshard gave other notes"
 
 echo "smoke: ok"

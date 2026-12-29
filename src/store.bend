@@ -7,8 +7,9 @@
 # last batch packed into it, beside .../sizes, the set of the shards the
 # source has with their sizes, and shards/<chars>/covered.json, {"covered"},
 # the last batch every source of that size is caught up with;
-# state/<conn>.json caches the batch holding a connector's latest
-# cursor; config.json holds the settings. Numbers in file
+# ids/ says where in the log the records of an id are; state/<conn>.json
+# caches the batch holding a connector's latest cursor; config.json holds
+# the settings. Numbers in file
 # names are zero-padded to 8 digits, so name order is number order. IO:
 # the trusted shell, which only runs what the pure core decides.
 #
@@ -25,8 +26,7 @@
 # numbered `k`, one above the log's last, as one file with ezsys's
 # `file.save` (written whole or not at all): a header line `{"conn": conn,
 # "cursor": c}`, then one `Record.to_line` per record; it stops rather than
-# overwrite a batch that exists. `Store.log` reads every batch in name order
-# and stops at a file that is no batch. `Store.cursor(conn)` is the cursor in
+# overwrite a batch that exists. `Store.cursor(conn)` is the cursor in
 # the latest batch `conn` wrote, `""` when there is none, read from each
 # batch's header line alone (the file's first line feed within its first MiB,
 # else its whole text), never its records: `state/<conn>.json`, `{"batch":
@@ -88,7 +88,22 @@
 # removing it leaves those as they are.
 # `shards/<chars>/covered.json`, `{"covered": k}`, is the mark: every source
 # is caught up with the log up to batch `k`; `Store.mark` reads it, 0 when it
-# is missing. `Store.left(k)` counts the batches after it by opening `k + 1`,
+# is missing. `Store.ids.catch(k, _)` notes the lines of the log's batches up to
+# `k` that are not noted yet (src/ids.bend), one line in memory at a time,
+# each at the byte it begins at in the batch's file, into `ids/noted`: `<last
+# batch noted> <1 when there are notes on the shelves, else 0>`, then a line
+# `<number of the id> <batch> <byte>` for each note, the last first, and
+# `end`. When those are 8,000, or 200,000 while many batches are noted at
+# once, it writes them ahead of what `ids/<shelf>` holds, each shelf in turn,
+# and then `ids/noted` without them: cut short between, the next one puts
+# them there again, and a note that is there twice says nothing new. A shelf
+# written before there were notes on the shelves is written over.
+# `Store.find(id)` reads `ids/noted` and then the id's shelf, and the log's
+# batches as `Ids.ask` says, the last first (laws/ShowFindsAnyId.bend): a
+# line at its byte with `File.read_at`, or a batch line by line, of which
+# only a line that opens as a record of the id does is parsed. A log whose
+# batches were written over needs its `ids/` removed, or `--reshard`.
+# `Store.left(k)` counts the batches after it by opening `k + 1`,
 # `k + 2`, ... until there is none, and `Store.ready(chars)` is
 # `Packed.ready` of the two. `Store.light` reads, in name order, the directories
 # under `shards/<chars>/` whose name `Filter.reads(f, ...)` takes
@@ -111,6 +126,7 @@ import ./para.bend as P
 import ./filter.bend as F
 import ./packed.bend as K
 import ./utf8.bend as U
+import ./ids.bend as I
 import ezsys@0.4.0.0/main.bend as Sys
 import ezjson@1.6.0.0/main.bend as Json
 import ezjson@1.6.0.0/src/value.bend as Value
@@ -810,28 +826,6 @@ def Store.batch.head(+file: String) -> IO(Batch):
 type Numbered is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
   Numbered{num: U32, recs: List<&2, R.Record>}
 
-# the records of the batches, in order
-def Store.log.go(names: List<&2, String>, +dir: String) -> IO(List<&2, R.Record>):
-  match names:
-    case Nil{}:
-      IO.pure(List<&2, R.Record>, [])
-    case Con{name, rest}:
-      do IO<List<&2, R.Record>>:
-        b : Batch <- Store.batch.file(dir ++ "/" ++ name)
-        more : List<&2, R.Record> <- Store.log.go(rest, dir)
-        return List.append(&2, R.Record, Store.batch.recs(b), more)
-
-# the records of the log batches numbered above num, in log order
-def Store.log.after(+num: U32) -> IO(List<&2, R.Record>):
-  do IO<List<&2, R.Record>>:
-    +dir : String <- Store.path("log")
-    names : List<&2, String> <- Store.names(dir)
-    Store.log.go(Store.after(names, num), dir)
-
-# every record of the log, in log order
-def Store.log() -> IO(List<&2, R.Record>):
-  Store.log.after(0)
-
 # the records of the log batches from the one numbered num on, left of them,
 # in log order
 def Store.waiting(left: Nat, +num: U32) -> IO(List<&2, R.Record>):
@@ -966,6 +960,312 @@ def Store.remove(+path: String) -> IO(Unit):
   do IO<Unit>:
     res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("rm", ["-rf", path], "", 65536, 600000)
     Store.ran(res, "rm -rf " ++ path)
+
+# --- where an id's records are ---
+
+# the directory of the notes
+def Store.ids() -> IO(String):
+  Store.path("ids")
+
+# the last batch noted and the notes that are on no shelf, none when they
+# were never written
+def Store.ids.index() -> IO(I.Index):
+  do IO<I.Index>:
+    dir : String <- Store.ids()
+    text : String <- Store.peek(dir ++ "/noted")
+    return I.Ids.index(text)
+
+# an opened file, or stop
+def Store.opened(res: Result<&1, &1, U32 & String, File>, +path: String) -> IO(File):
+  match res:
+    case Fail{(code, why)}:
+      Store.die(File, Sys.err.os(code, why, path))
+    case Done{file}:
+      IO.pure(File, file)
+
+# a log batch's file, opened, or stop
+def Store.batch.open(num: U32) -> IO(File):
+  do IO<File>:
+    +path : String <- Store.batch.path(num)
+    res : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    Store.opened(res, path)
+
+# a read of a file's next line: what follows is done with it, and at the
+# file's end it is closed and done given
+def Store.line(
+  -A: Type,
+  pair: File & Result<&1, &1, U32 & String, String>,
+  done: A,
+  next: File -> String -> IO(A)
+) -> IO(A):
+  match pair:
+    case (file, res):
+      match res:
+        case Fail{(code, why)}:
+          Store.die(A, Sys.err.os(code, why, "a log batch"))
+        case Done{SNil{}}:
+          do IO<A>:
+            File.close(file)
+            return done
+        case Done{SCon{chr, rest}}:
+          next(file)(SCon{chr, rest})
+
+# the lines a batch's file may have
+def Store.line.fuel() -> Nat:
+  4294967295n
+
+# the lines of batch num from an open file on, one in memory at a time, noted
+def Store.noted.go(fuel: Nat, file: File, +num: U32, +st: I.Noted) -> IO(I.Noted):
+  match fuel:
+    case 0n:
+      Store.die(I.Noted, "a log batch has too many lines")
+    case 1n+more:
+      do IO<I.Noted>:
+        pair : File & Result<&1, &1, U32 & String, String> <- File.read_line(file, 4294967295)
+        Store.line(I.Noted, pair, st, open => line => Store.noted.go(more, open, num, I.Ids.noted(line, num, st)))
+
+# the lines of batch num noted, ahead of the notes there are
+def Store.noted(+num: U32, st: I.Noted) -> IO(I.Noted):
+  do IO<I.Noted>:
+    file : File <- Store.batch.open(num)
+    Store.noted.go(Store.line.fuel(), file, num, I.Ids.on(st))
+
+# what a shelf holds, nothing when there are no notes on the shelves yet: a
+# file there is left of notes that were given up
+def Store.shelf(shelved: Bool, path: String) -> IO(String):
+  match shelved:
+    case True{}:
+      Store.peek(path)
+    case False{}:
+      IO.pure(String, I.Ids.end())
+
+# notes put on their shelves ahead of what those hold, the last count shelves
+def Store.shelves.put(count: Nat, +shelved: Bool, +dir: String, +notes: List<&2, I.Note>) -> IO(Unit):
+  match count:
+    case 0n:
+      IO.pure(Unit, Unit{})
+    case 1n+rest:
+      +on = rest
+      +shelf = U32.from_nat(on)
+      do IO<Unit>:
+        old : String <- Store.shelf(shelved, dir ++ "/" ++ U32.show(shelf))
+        Store.save.in(dir, U32.show(shelf), I.Ids.text(I.Ids.mine(shelf, notes), old))
+        Store.shelves.put(on, shelved, dir, notes)
+
+# the notes of the batches up to num: when there are most or more they are
+# put on the shelves, and then, last, `ids/noted` says so, and what follows
+# goes on without them; else it goes on with them
+def Store.ids.put(
+  full: Bool,
+  +shelved: Bool,
+  +num: U32,
+  st: I.Noted,
+  next: Bool -> I.Noted -> IO(Unit)
+) -> IO(Unit):
+  match full:
+    case False{}:
+      next(shelved)(st)
+    case True{}:
+      match st:
+        case I.Noted{_off, _count, notes}:
+          do IO<Unit>:
+            +dir : String <- Store.ids()
+            Store.shelves.put(I.Ids.shelves(), shelved, dir, notes)
+            Store.save.in(dir, "noted", I.Ids.index.text(I.Index{num, True{}, []}))
+            next(True{})(I.Ids.none())
+
+# the notes of the batches up to num that are on no shelf, written when there
+# are any
+def Store.ids.rest(shelved: Bool, num: U32, st: I.Noted) -> IO(Unit):
+  match st:
+    case I.Noted{_off, _count, Nil{}}:
+      IO.pure(Unit, Unit{})
+    case I.Noted{_off, _count, Con{note, more}}:
+      do IO<Unit>:
+        dir : String <- Store.ids()
+        Store.save.in(dir, "noted", I.Ids.index.text(I.Index{num, shelved, note <> more}))
+
+# left batches noted from the one numbered num on, one line of one batch in
+# memory at a time, and the notes written: on the shelves when there are
+# 200,000, and at the end when there are 8,000, so that `show` reads few
+# that are on none
+def Store.ids.go(left: Nat, +num: U32, shelved: Bool, +st: I.Noted) -> IO(Unit):
+  match left:
+    case 0n:
+      +last = U32.sub(num, 1)
+      Store.ids.put(I.Ids.full(st, 8000), shelved, last, st, on => kept => Store.ids.rest(on, last, kept))
+    case 1n+rest:
+      +less = rest
+      do IO<Unit>:
+        +all : I.Noted <- Store.noted(num, st)
+        Store.ids.put(I.Ids.full(all, 200000), shelved, num, all,
+          on => kept => Store.ids.go(less, U32.inc(num), on, kept))
+
+# the batches from the one numbered num up to top noted, when there are any,
+# said on stderr first when say
+def Store.ids.from(more: Bool, say: Bool, +num: U32, +top: U32, shelved: Bool, notes: List<&2, I.Note>) -> IO(Unit):
+  match more:
+    case False{}:
+      IO.pure(Unit, Unit{})
+    case True{}:
+      do IO<Unit>:
+        Bool.pick(IO(Unit), say,
+          IO.print_err("episteme: noting the ids of log batches " ++ U32.show(num) ++ " to " ++ U32.show(top)),
+          IO.pure(Unit, Unit{}))
+        Store.ids.go(U32.to_nat(U32.sub(U32.inc(top), num)), num, shelved, I.Ids.kept_on(notes))
+
+# the log's batches up to top that an index has not noted yet noted
+def Store.ids.catch.on(ix: I.Index, +top: U32, say: Bool) -> IO(Unit):
+  match ix:
+    case I.Index{+covered, shelved, notes}:
+      Store.ids.from(U32.is_gt(top, covered), say, U32.inc(covered), top, shelved, notes)
+
+# note the log's batches up to top that are not noted yet
+def Store.ids.catch(top: U32, say: Bool) -> IO(Unit):
+  do IO<Unit>:
+    ix : I.Index <- Store.ids.index()
+    Store.ids.catch.on(ix, top, say)
+
+# the notes given up: until the next ingest writes them again an id is
+# looked for in the log. What is on the shelves is then left of these, and
+# written over
+def Store.ids.remove() -> IO(Unit):
+  do IO<Unit>:
+    dir : String <- Store.ids()
+    Store.remove(dir ++ "/noted")
+
+# the last record with the id among a batch's lines from an open file on,
+# one line in memory at a time, lead what a line with the id opens with
+def Store.seen.go(
+  fuel: Nat,
+  file: File,
+  +id: String,
+  +lead: String,
+  +kept: Maybe<&2, R.Record>
+) -> IO(Maybe<&2, R.Record>):
+  match fuel:
+    case 0n:
+      Store.die(Maybe<&2, R.Record>, "a log batch has too many lines")
+    case 1n+more:
+      do IO<Maybe<&2, R.Record>>:
+        pair : File & Result<&1, &1, U32 & String, String> <- File.read_line(file, 4294967295)
+        Store.line(Maybe<&2, R.Record>, pair, kept,
+          open => line => Store.seen.go(more, open, id, lead, I.Ids.kept(id, I.Ids.of_line(line, lead), kept)))
+
+# the last record with the id in batch num, or none
+def Store.seen(+id: String, num: U32) -> IO(Maybe<&2, R.Record>):
+  do IO<Maybe<&2, R.Record>>:
+    file : File <- Store.batch.open(num)
+    Store.seen.go(Store.line.fuel(), file, id, I.Ids.lead(id), None{})
+
+# the line read when its end was in the bytes, else what follows
+def Store.at.line(
+  got: Maybe<&2, List<&2, U32>>,
+  file: File,
+  next: File -> IO(Maybe<&2, R.Record>)
+) -> IO(Maybe<&2, R.Record>):
+  match got:
+    case None{}:
+      next(file)
+    case Some{line}:
+      do IO<Maybe<&2, R.Record>>:
+        File.close(file)
+        return R.Record.of_line(U.Utf8.text(U.Utf8.feed(line, U.Utf8.none())))
+
+# a read at a place: the record of its line, none when it failed
+def Store.at.got(
+  pair: File & Result<&1, &1, U32 & String, List<&2, U32>>,
+  next: File -> IO(Maybe<&2, R.Record>)
+) -> IO(Maybe<&2, R.Record>):
+  match pair:
+    case (file, res):
+      match res:
+        case Fail{_err}:
+          do IO<Maybe<&2, R.Record>>:
+            File.close(file)
+            return None{}
+        case Done{bytes}:
+          Store.at.line(I.Ids.cut(bytes), file, next)
+
+# the record whose line begins at byte off of an open file, read in max bytes
+# or, when the line is longer, in sixteen times as many, tries times at most;
+# none when no line ends there
+def Store.at.go(tries: Nat, file: File, +off: U32, +max: U32) -> IO(Maybe<&2, R.Record>):
+  match tries:
+    case 0n:
+      do IO<Maybe<&2, R.Record>>:
+        File.close(file)
+        return None{}
+    case 1n+more:
+      do IO<Maybe<&2, R.Record>>:
+        pair : File & Result<&1, &1, U32 & String, List<&2, U32>> <- File.read_at(file, off, max)
+        Store.at.got(pair, open => Store.at.go(more, open, off, U32.mul(max, 16)))
+
+# the record whose line begins at byte off of batch num, or none
+def Store.at(num: U32, off: U32) -> IO(Maybe<&2, R.Record>):
+  do IO<Maybe<&2, R.Record>>:
+    file : File <- Store.batch.open(num)
+    Store.at.go(4n, file, off, 65536)
+
+# got, else what follows
+def Store.asked.or(got: Maybe<&2, R.Record>, next: Unit -> IO(Maybe<&2, R.Record>)) -> IO(Maybe<&2, R.Record>):
+  match got:
+    case Some{rec}:
+      IO.pure(Maybe<&2, R.Record>, Some{rec})
+    case None{}:
+      next(Unit{})
+
+# the last record with the id in batch num, by what is asked of it: a line
+# that turns out to be another id's has the batch read whole
+def Store.asked(ask: I.Ask, +id: String, +num: U32) -> IO(Maybe<&2, R.Record>):
+  match ask:
+    case I.Skip{}:
+      IO.pure(Maybe<&2, R.Record>, None{})
+    case I.Whole{}:
+      Store.seen(id, num)
+    case I.At{off}:
+      do IO<Maybe<&2, R.Record>>:
+        got : Maybe<&2, R.Record> <- Store.at(num, off)
+        Store.asked.or(I.Ids.kept(id, got, None{}), _u => Store.seen(id, num))
+
+# what the last record with the id says is current, else what follows
+def Store.find.or(got: Maybe<&2, R.Record>, next: Unit -> IO(Maybe<&2, R.Record>)) -> IO(Maybe<&2, R.Record>):
+  match got:
+    case Some{rec}:
+      IO.pure(Maybe<&2, R.Record>, I.Ids.current(rec))
+    case None{}:
+      next(Unit{})
+
+# the current record with the id in the log's first top batches, the last
+# asked first
+def Store.find.go(top: Nat, +id: String, +covered: U32, +ps: List<&2, I.Place>) -> IO(Maybe<&2, R.Record>):
+  match top:
+    case 0n:
+      IO.pure(Maybe<&2, R.Record>, None{})
+    case 1n+rest:
+      +less = rest
+      +num = U32.from_nat(1n+less)
+      do IO<Maybe<&2, R.Record>>:
+        got : Maybe<&2, R.Record> <- Store.asked(I.Ids.ask(num, covered, ps), id, num)
+        Store.find.or(got, _u => Store.find.go(less, id, covered, ps))
+
+# the current record with the id by what its notes tell
+def Store.find.on(known: I.Known, +id: String) -> IO(Maybe<&2, R.Record>):
+  match known:
+    case I.Known{+covered, notes}:
+      do IO<Maybe<&2, R.Record>>:
+        left : U32 <- Store.left(covered)
+        Store.find.go(U32.to_nat(U32.add(covered, left)), id, covered, I.Ids.places(I.Ids.key(id), notes))
+
+# the log's current record with the id, or none when it has none or the last
+# one is a removal. `ids/noted` is read before the shelf: notes put on the
+# shelf since are there twice, and none is missed
+def Store.find(+id: String) -> IO(Maybe<&2, R.Record>):
+  do IO<Maybe<&2, R.Record>>:
+    ix : I.Index <- Store.ids.index()
+    dir : String <- Store.ids()
+    shelf : String <- Store.peek(dir ++ "/" ++ U32.show(I.Ids.shelf(I.Ids.key(id))))
+    Store.find.on(I.Ids.told(ix, shelf), id)
 
 # run `mv -T -- from to`
 def Store.mv(from: String, to: String) -> IO(Result<&1, &1, U32 & String, U32 & (String & String)>):

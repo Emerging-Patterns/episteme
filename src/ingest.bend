@@ -49,6 +49,11 @@
 # repacked: packing on from an empty tail would drop the source's records and
 # write over its frozen shard 1, so sync stops
 # with `<dir> has no tail.json; run episteme ingest --reshard`.
+# After the shards every ingest notes where in the log the lines of the
+# batches not noted yet are (`Store.ids.catch`, src/ids.bend), so that `show`
+# finds an id that names no source: the first ingest of a store that has no
+# notes goes through its whole log once, one line in memory at a time, and
+# says so. An ingest cut short before that leaves them to the next.
 # `Ingest.run(conn, xs, c)` syncs (a no-op after the sync the ingest began
 # with), reports on stderr each record of `xs` that `Record.fits` rejects, and
 # when `Record.fitting(xs)` is not empty appends it as one batch with cursor
@@ -56,8 +61,9 @@
 # batch number in `state/<conn>.json`; when it is empty it writes nothing. It
 # answers how many records it appended. `Ingest.reshard` (`episteme ingest
 # --reshard`) removes `shards/<chars>/covered.json`, then `shards/<chars>/`
-# and `repack/<chars>/`, for the configured size and syncs from batch 0, so a reshard stopped half
-# way leaves no mark and packs again from batch 1; other sizes are left alone.
+# and `repack/<chars>/`, for the configured size, and `ids/noted`, and syncs
+# from batch 0, so a reshard stopped half way leaves no mark and packs again
+# from batch 1; other sizes are left alone.
 # It answers how many shards it wrote, counting the `.json` files of the
 # source directories without reading them.
 #
@@ -348,8 +354,10 @@ def Ingest.sync(+cap: U32) -> IO(U32):
   do IO<U32>:
     +mark : U32 <- St.Store.mark(cap)
     +left : U32 <- St.Store.left(mark)
+    +top : U32 = U32.add(mark, left)
     Ingest.sync.if(U32.is_gt(left, 0), cap, mark, left)
-    return U32.add(mark, left)
+    St.Store.ids.catch(top, True{})
+    return top
 
 # catch the shards of the configured size up with the log
 def Ingest.caught() -> IO(Unit):
@@ -377,6 +385,7 @@ def Ingest.write(
       do IO<U32>:
         St.Store.append(num, conn, cursor, fresh)
         Ingest.pack(had, cap, [St.Numbered{num, fresh}], num)
+        St.Store.ids.catch(num, False{})
         St.Store.cache(conn, num)
         return U32.from_nat(List.length(&2, R.Record, fresh))
 
@@ -406,5 +415,6 @@ def Ingest.reshard() -> IO(U32):
     St.Store.remove(dir ++ "/covered.json")
     St.Store.remove(dir)
     St.Store.remove(swaps)
+    St.Store.ids.remove()
     _top : U32 <- Ingest.sync(cap)
     St.Store.count(cap)

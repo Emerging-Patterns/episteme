@@ -2,8 +2,10 @@
 """Questions asked of a store while an ingest writes it, against a reader of
 the test's own that names every paragraph holding a word. One loop ingests
 batches: a source that grows, one of whose records is changed, one that
-loses records and gets them back, and new ones; two loops ask and one lists
-the sources. No question or list may be refused, and what each gives of a
+loses records and gets them back, one whose ids name no source, and new ones;
+two loops ask, one lists the sources and one shows ids that name none, which
+gives the record as some batch left it, the last written when it began or a
+later one. No question or list may be refused, and what each gives of a
 source has to be what the store gives when nothing writes it, after the last
 batch packed when it began or after a later one: never a part of a batch,
 and never a source packed again while it was read, nor between the readings
@@ -65,6 +67,11 @@ def episteme(home, *args, given=None):
     return subprocess.run([BIN, *args], input=given, capture_output=True, text=True, env=env)
 
 
+def loose(i, version):
+    """a record whose id names no source"""
+    return {**record("s/loose", i, version), "id": "loose%d" % i}
+
+
 def record(source, i, version=0):
     return {"id": "%s@%d" % (source, i), "ts": "2026-01-01T00:00:%02d.000Z" % i, "source": source, "author": "a",
             "text": "gull %s %d %d %s" % (source, i, version, "tide " * 240)}
@@ -80,6 +87,7 @@ def batches():
         yield [record("s/changes", r % 20, r + 1)], False
         yield [record("s/new%d" % r, i) for i in range(1 + r % 9)], False
         yield [record("s/shrinks", i) for i in range(20 - 3 * (r % 6))], True
+        yield [loose(i, r) for i in range(1 + r % 2)], True  # one changes, one comes and goes
 
 
 def ingest(home, batch):
@@ -103,6 +111,17 @@ def listed(home):
     return ran.returncode, ran.stderr, {l.split()[0]: l.split()[1:] for l in ran.stdout.splitlines()[1:]}
 
 
+def told(home):
+    """the first words of the two loose records, None for one that is not there"""
+    ran = [episteme(home, "show", "loose%d" % i) for i in (0, 1)]
+    return [next(l for l in r.stdout.splitlines() if l.startswith("#1: "))[4:30] if r.returncode == 0 else r.stderr for r in ran]
+
+
+def logged(home):
+    """how many batches the log has: a run with nothing new writes none"""
+    return len([f for f in os.listdir(WORK.name + "/" + home + "/log") if f.endswith(".jsonl")])
+
+
 server = ThreadingHTTPServer(("127.0.0.1", 0), Reader)
 server.daemon_threads = True
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -114,13 +133,18 @@ for home in ("still", "live"):
 
 # what each source gives after each batch, asked when nothing writes
 todo = list(batches())
+held = {0: ["episteme: no record loose%d\n" % i for i in (0, 1)]}  # what the loose records are after each batch
 gives = {answer: collections.defaultdict(list), listed: collections.defaultdict(list)}
-for k, batch in enumerate(todo):
+for batch in todo:
     ingest("still", batch)
+    k = logged("still")
     for ask in (answer, listed):
         code, err, got = ask("still")
-        assert code == 0 and "not packed yet" not in err, "batch %d: %s" % (k + 1, err)
-        gives[ask][batch[0][0]["source"]].append((k + 1, got.get(batch[0][0]["source"])))
+        assert code == 0 and "not packed yet" not in err, "batch %d: %s" % (k, err)
+        gives[ask][batch[0][0]["source"]].append((k, got.get(batch[0][0]["source"])))
+    held[k] = told("still")
+    texts = {r["id"]: r["text"][:26] for r in batch[0]}
+    assert "loose0" not in texts or held[k] == [texts.get("loose%d" % i, held[0][i]) for i in (0, 1)], "batch %d: %s" % (k, held[k])
 
 # a source packed again from shard 1 between a question's reading and its
 # answer: the labels its reader gave name other paragraphs by then, the last
@@ -210,7 +234,18 @@ def reading(ask):
                 wrong.append("%s from mark %d: %s is %s" % (ask.__name__, mark, source, str(got.get(source))[:300]))
 
 
-threads = [threading.Thread(target=writing)] + [threading.Thread(target=reading, args=(ask,)) for ask in (answer, answer, listed)]
+def showing():
+    while not done.is_set():
+        since = logged("live")
+        got = told("live")
+        upto = logged("live")
+        seen["shown"] += 1
+        for i in (0, 1):
+            if got[i] not in [held[k][i] for k in range(since, upto + 1)]:
+                wrong.append("loose%d after batch %d to %d: %s" % (i, since, upto, got[i][:300]))
+
+
+threads = [threading.Thread(target=writing), threading.Thread(target=showing)] + [threading.Thread(target=reading, args=(ask,)) for ask in (answer, answer, listed)]
 for t in threads:
     t.start()
 for t in threads:
@@ -220,5 +255,5 @@ if same:
     wrong.append("the shards differ from those written alone: " + same[:300])
 if wrong:
     sys.exit("beside: FAIL: %d wrong of %s\n%s" % (len(wrong), dict(seen), "\n".join(wrong[:8])))
-print("beside: ok (%d questions, %d lists, %d of them while a batch waited, %d of a source packed again each time)" % (
-    seen["answer"], seen["listed"], seen["waiting"], seen["packed again"]))
+print("beside: ok (%d questions, %d lists, %d looks at the ids that name no source, %d of the first two while a batch waited, %d of a source packed again each time)" % (
+    seen["answer"], seen["listed"], seen["shown"], seen["waiting"], seen["packed again"]))
