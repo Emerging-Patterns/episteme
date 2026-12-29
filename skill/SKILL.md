@@ -54,10 +54,10 @@ Each thing is said once. A line `## <source>` names the source of the excerpts u
 
 ## Failures
 
-The footer reads `shards: <n> read, <k> failed`, then `failed <source> shard <n> at <url>: <why>` per failed shard. A failed shard was not read: **report it with your answer, and never treat its gap as "the record says nothing"**. Exit 1 means some shard failed.
+The footer reads `shards: <n> read, <k> failed`, then `failed <source> shard <n> at <url>: <why>` per failed shard. A failed shard was not read: **report it with your answer, and never treat its gap as "the record says nothing"**. Exit 1 means some shard failed. A refusal that says the record was not searched, or a last line that says nothing is printed, is no answer either: ask again, or with a narrower filter.
 
 Exit 2 with `skipping <url>: ...` means no reader is up. Tell the user rather than starting one.
 
 ## Keeping it fresh
 
-Records come in as JSON lines: `episteme ingest records <file|-> [--complete]`, run by whatever feeds each source. Reads never write: when the shards are behind the log, `ask` and `sources` exit 1 and say to run `episteme ingest`, which packs them. One ingest runs at a time: it holds `$EPISTEME_HOME/lock`, and a second one exits 75 naming it (try again later); remove the lock by hand only when no ingest is running.
+Records come in as JSON lines: `episteme ingest records <file|-> [--complete]`, run by whatever feeds each source. Reads never write, and run while an ingest does: `ask` and `sources` answer from what is packed and end with a line saying how many log batches are not packed yet, whose records may be missing (no such line, nothing missing). They exit 1 and say to run `episteme ingest` only when nothing is packed. One ingest runs at a time: it holds `$EPISTEME_HOME/lock`, and a second one exits 75 naming it (try again later); remove the lock by hand only when no ingest is running.

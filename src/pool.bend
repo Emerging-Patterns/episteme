@@ -340,10 +340,6 @@ def Pool.start(
         again : List<&2, Rd.Read> <- Pool.retry(Pool.insts(bad, []), wk <> rest, ss, bad, question, names)
         return Some{List.append(&2, Rd.Read, again, first)}
 
-# the refusal when no reader instance is healthy
-def Pool.none() -> String:
-  "no reader instance is healthy"
-
 # read every shard with the pool's healthy instances, skipping the others
 # with a line on stderr; a failed read is read again on another instance.
 # None when no instance is healthy
@@ -362,7 +358,7 @@ def Pool.try(
 def Pool.got(got: Maybe<&2, List<&2, Rd.Read>>) -> IO(List<&2, Rd.Read>):
   match got:
     case None{}:
-      IO.die(List<&2, Rd.Read>, 2, "episteme: " ++ Pool.none())
+      IO.die(List<&2, Rd.Read>, 2, "episteme: " ++ Rd.Read.refusal([]))
     case Some{rs}:
       IO.pure(List<&2, Rd.Read>, rs)
 

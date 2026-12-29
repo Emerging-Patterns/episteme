@@ -4,8 +4,8 @@
 # cursor after it) and then one record per line; the shards of one size
 # are split by source: shards/<chars>/<Shard.dir(source)>/<n>.json when
 # frozen and .../tail.json, {"covered", "shard"}, for the tail and the
-# last batch packed into it, beside .../sizes, the frozen shards' sizes,
-# and .../tailsize, the tail's, and shards/<chars>/covered.json, {"covered"},
+# last batch packed into it, beside .../sizes, the set of the shards the
+# source has with their sizes, and shards/<chars>/covered.json, {"covered"},
 # the last batch every source of that size is caught up with;
 # state/<conn>.json caches the batch holding a connector's latest
 # cursor; config.json holds the settings. Numbers in file
@@ -21,8 +21,8 @@
 # when one is missing or of the wrong kind (`pool` must be an array of `[url,
 # slots]`). `Store.cap` is `shard_tokens * chars_per_token / 100` characters
 # and stops with a message when the product overflows 32 bits or the size is
-# under `2 * Para.max()`. `Store.append(conn, c, xs)` writes the batch
-# numbered one above the highest in `log/` as one file with ezsys's
+# under `2 * Para.max()`. `Store.append(k, conn, c, xs)` writes the batch
+# numbered `k`, one above the log's last, as one file with ezsys's
 # `file.save` (written whole or not at all): a header line `{"conn": conn,
 # "cursor": c}`, then one `Record.to_line` per record; it stops rather than
 # overwrite a batch that exists. `Store.log` reads every batch in name order
@@ -34,66 +34,72 @@
 # `k` on hold none of `conn`'s, every batch's header is read. The shards of
 # one size are split by source (laws/ShardHoldsOneSource.bend) under
 # `shards/<chars>/<Shard.dir(s)>/` (laws/SourceDirsAreSafeAndDistinct.bend).
-# `Store.put_shards(chars, s, ss, k)` writes source `s`'s shards in the order
-# given, each frozen one to `<n>.json` in its directory, and last the tail to
-# `tail.json` there as `{"covered": k, "shard": ...}`, `k` the last log batch
-# holding one of the source's records packed; `Store.tail(chars, s)` reads it,
-# or answers None when the source has no directory, and stops, telling the
-# user to run `episteme ingest --reshard`, when the directory holds files but
-# no `tail.json`; `Store.shards` stops the same way on such a directory.
-# After a source's shards `Store.put_shards` writes `sizes` in its
-# directory: a JSON array of `[chars, paras, last, recs]`, one for each
-# frozen shard in number order, `last` the latest `ts` among its records and
-# `recs` how many records start in it (a frozen
-# shard never changes, laws/FreezingIsStable.bend, so neither do these). It appends the sizes of the frozen shards just
-# written when the file held one for every frozen shard before them, and
-# else reads the directory's frozen shards and writes all of theirs, so a
-# directory written before there was a sizes file gets one at its next
-# ingest. `Store.light(chars, f)` answers `Store.shards(chars, f)` as
-# lights: for a directory with a tail whose `sizes` holds as many sizes as
-# the directory has frozen shard files, each frozen shard is left unread
-# (its number from its file name, its source from the directory name, its
-# code points, paragraph count and latest record ts from `sizes`, no items,
-# and its path); any other directory is read whole. In such a directory the
-# tail is left unread too when `tailsize` holds its size, a JSON array of
-# one `[chars, paras, last, recs]`: its number is one more than the frozen
-# shards' count. `Store.put_shards` writes `tailsize` as `[]` before it
-# writes a source's shards and with the tail's size after them, so the file
-# never holds the size of a tail other than the one in `tail.json`. A
-# missing, unreadable or short `sizes`, or a `tailsize` with no size, only
-# costs the reading.
+# `Store.put_shards(dir, set, ss, k)` writes a source's shards after the
+# frozen ones of its set, in the order given: each frozen one to `<n>.json`
+# in its directory, then the tail to `tail.json` there as `{"covered": k,
+# "shard": ...}`, `k` the last log batch holding one of the source's records
+# packed, and last `sizes`, the set of the source's shards with their sizes
+# (`Packed.text`, src/packed.bend). Each file is written whole or not at all,
+# and nothing reads the frozen files or the new tail as new shards before
+# `sizes` names them, so writing `sizes` is the one step that shows a batch.
+# `Store.tail(chars, s)` reads the tail, or answers None when the source has
+# no `tail.json`, and stops, telling the user to run `episteme ingest
+# --reshard`, when there is none but a `sizes`, which is written after it: a
+# tail that was there is lost. A directory with neither is one whose first
+# shards an ingest did not finish; the next one writes them again. Before a
+# batch is packed into a source that has shards, `Store.mend` writes its
+# `sizes` when that does not cover the batch the tail does, as an ingest cut
+# short between the two leaves it.
+# `Store.set` reads a source's `sizes`. When that holds no set, as in a
+# source last packed before `sizes` was one (it then held the frozen shards'
+# sizes, and `tailsize` the tail's), the set is made of those when they are
+# as many as the directory's shard files, else of the files, and the next
+# batch packed into the source writes it.
+# `Store.light(chars, f)` answers the shards of the sources `f` picks as
+# lights: their numbers, sources, code points, paragraph counts and latest
+# record ts from the set, no items. `Store.lit` reads the shard of one: the
+# tail's number is in `tail.json` until that tail freezes and in `<n>.json`
+# from then on, so it is found in one or the other whatever is packed
+# meanwhile, and it begins with the paragraphs the light counted
+# (laws/QuestionsRunWhileIngestWrites.bend). It answers None when `sizes`
+# names another `swap` than the light's, the batch that last replaced the
+# source's shards, or the file is gone. `Store.held(dir)` reads every shard
+# of a set the same way, again when a swap came between.
 # `Store.swap_shards(chars, s, ss, k)` replaces all of source `s`'s shards
 # of one size, as a source packed again from shard 1 needs (src/ingest.bend):
-# it writes `ss`, `sizes` and `tailsize` as `Store.put_shards` would into
+# it writes `ss` and `sizes` as `Store.put_shards` would into
 # `repack/<chars>/<Shard.dir(s)>/` (`Store.swap`), first removing what a run
-# cut short left there, then renames the source's directory to that path with
-# `.old` after it, renames the new one into its place and removes the old one
-# (`mv -T`, `rm -rf`). A reader sees the old shards or the new, never a mix,
-# except for the moment between the renames, when the source has no
-# directory; a run cut short there leaves `<swap>.old` and no directory, and
-# `Store.tail` then stops, telling the user to run `episteme ingest
-# --reshard`, which rebuilds the source from the log. Frozen shards change
-# only so: replaced whole, with their sizes, by a swap.
+# cut short left there, then exchanges the two directories in one step (`mv
+# --exchange`) and removes the old one, so a reader sees the old shards or
+# the new. Where the system or its `mv` has no such step, the source's
+# directory is renamed to that path with `.old` after it and the new one into
+# its place: between the two the source has no directory, a question then
+# reads the others, and `Store.tail` puts the old one back when an ingest was
+# cut short there. Frozen shards change only so: replaced whole, by a swap.
 # `shards/<chars>/covered.json`, `{"covered": k}`, is the mark: every source
 # is caught up with the log up to batch `k`; `Store.mark` reads it, 0 when it
-# is missing. `Store.shards(chars, f)` reads, in name order, the directories
+# is missing. `Store.left(k)` counts the batches after it by opening `k + 1`,
+# `k + 2`, ... until there is none, and `Store.ready(chars)` is
+# `Packed.ready` of the two. `Store.light` reads, in name order, the directories
 # under `shards/<chars>/` whose name `Filter.reads(f, ...)` takes
 # (laws/FilterHitsChosenSources.bend: `Shard.undir` reads it as a source
 # `Filter.picks` takes; the empty prefix takes every source), each one's
-# `.json` files in name order, so a source's frozen shards ascend by number
-# and its tail comes last; any other name is skipped.
+# frozen shards in ascending number and then its tail; any other name is
+# skipped.
 #
 # Why it is trusted: It is IO sequencing over ezsys's `file.read`, `file.save`,
 # `file.write` and `dir.list` and Base's `Process.run` (`mkdir -p`, `rm -rf`, `mv -T`),
 # which no law reaches; ezsys's own gate trusts the same effects (on its
-# src/sys.bend).
+# src/sys.bend). An input that may be a pipe is read with Base's
+# `File.read_bytes`, its pieces decoded by laws/InputBytesDecodeAsOneText.bend.
 # `tests/smoke.sh` runs it end to end.
 import Base
 import ./record.bend as R
 import ./shard.bend as S
 import ./para.bend as P
 import ./filter.bend as F
-import ./excerpt.bend as E
+import ./packed.bend as K
+import ./utf8.bend as U
 import ezsys@0.4.0.0/main.bend as Sys
 import ezjson@1.5.0.0/main.bend as Json
 import ezjson@1.5.0.0/src/value.bend as Value
@@ -202,6 +208,29 @@ def Store.save(+path: String, text: String) -> IO(Unit):
   do IO<Unit>:
     res : Result<&1, &1, U32 & String, Unit> <- Sys.file.save(path, text)
     Store.saved(res, path)
+
+# a save's result: nothing when it worked, else the directory made and the
+# file saved again
+def Store.save.again(
+  res: Result<&1, &1, U32 & String, Unit>,
+  +dir: String,
+  name: String,
+  text: String
+) -> IO(Unit):
+  match res:
+    case Done{_u}:
+      IO.pure(Unit, Unit{})
+    case Fail{_err}:
+      do IO<Unit>:
+        Store.mkdir(dir)
+        Store.save(dir ++ "/" ++ name, text)
+
+# save a file atomically in a directory, which is made when it is not there
+# yet: making it first each time would run a program for every file saved
+def Store.save.in(+dir: String, +name: String, +text: String) -> IO(Unit):
+  do IO<Unit>:
+    res : Result<&1, &1, U32 & String, Unit> <- Sys.file.save(dir ++ "/" ++ name, text)
+    Store.save.again(res, dir, name, text)
 
 # write a file that nothing reads before this command names it, or stop: no
 # temporary file, no flush and no rename. A run's files lie in a directory
@@ -497,46 +526,75 @@ def Store.after(names: List<&2, String>, +num: U32) -> List<&2, String>:
     case Con{+name, rest}:
       Store.after.if(U32.is_gt(Store.num(name), num), name, Store.after(rest, num))
 
-# the highest batch number of names, or top
-def Store.top.go(names: List<&2, String>, +top: U32) -> U32:
-  match names:
-    case Nil{}:
-      top
-    case Con{+name, rest}:
-      Store.top.go(rest, U32.max(top, Store.num(name)))
+# the file of the log batch numbered num
+def Store.batch.path(num: U32) -> IO(String):
+  Store.path("log/" ++ Store.pad(num) ++ ".jsonl")
 
-# the highest log batch number, 0 for an empty log
-def Store.top() -> IO(U32):
-  do IO<U32>:
-    +dir : String <- Store.path("log")
-    names : List<&2, String> <- Store.names(dir)
-    return Store.top.go(names, 0)
-
-# stop when a file exists, else nothing
-def Store.fresh(res: Result<&1, &1, U32 & String, String>, +path: String) -> IO(Unit):
+# whether an open found the file: not when there is none; stop when there is
+# one that cannot be opened
+def Store.there.of(res: Result<&1, &1, U32 & String, File>, +path: String) -> IO(Bool):
   match res:
-    case Fail{_err}:
+    case Done{file}:
+      do IO<Bool>:
+        File.close(file)
+        return True{}
+    case Fail{(+code, +why)}:
+      Bool.pick(IO(Bool), U32.is_eq(code, 2), IO.pure(Bool, False{}),
+        Store.die(Bool, Sys.err.os(code, why, path)))
+
+# whether there is a log batch numbered num
+def Store.there(num: U32) -> IO(Bool):
+  do IO<Bool>:
+    +path : String <- Store.batch.path(num)
+    res : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    Store.there.of(res, path)
+
+# done when there is no batch numbered num, else what follows
+def Store.left.if(there: Bool, +done: U32, next: Unit -> IO(U32)) -> IO(U32):
+  match there:
+    case False{}:
+      IO.pure(U32, done)
+    case True{}:
+      next(Unit{})
+
+# how many batches there are from the one numbered num on, done of them
+# counted already, at most fuel more
+def Store.left.go(fuel: Nat, +num: U32, +done: U32) -> IO(U32):
+  match fuel:
+    case 0n:
+      IO.pure(U32, done)
+    case 1n+more:
+      do IO<U32>:
+        there : Bool <- Store.there(num)
+        Store.left.if(there, done, _u => Store.left.go(more, U32.inc(num), U32.inc(done)))
+
+# how many log batches there are above the one numbered mark: batches are
+# numbered one after the other, so they are looked for by their numbers, and
+# the log, which holds a file for every batch ever written, is not listed
+def Store.left(mark: U32) -> IO(U32):
+  Store.left.go(100000000n, U32.inc(mark), 0)
+
+# stop when the file at path is there, else nothing
+def Store.fresh(there: Bool, path: String) -> IO(Unit):
+  match there:
+    case False{}:
       IO.pure(Unit, Unit{})
-    case Done{_text}:
+    case True{}:
       Store.die(Unit, "refusing to overwrite " ++ path)
 
 # a batch's header line: its connector and that connector's cursor
 def Store.header(conn: String, cursor: String) -> String:
   Json.print(Json.obj([("conn", Json.str(conn)), ("cursor", Json.str(cursor))])) ++ "\n"
 
-# append records to the log as one new batch, numbered one above the
-# highest, with conn's cursor after them in its header; answers its
-# number. It never overwrites a batch
-def Store.append(conn: String, cursor: String, +recs: List<&2, R.Record>) -> IO(U32):
-  do IO<U32>:
+# append records to the log as the batch numbered num, with conn's cursor
+# after them in its header. It never overwrites a batch
+def Store.append(+num: U32, conn: String, cursor: String, +recs: List<&2, R.Record>) -> IO(Unit):
+  do IO<Unit>:
+    there : Bool <- Store.there(num)
+    path : String <- Store.batch.path(num)
+    Store.fresh(there, path)
     +dir : String <- Store.path("log")
-    Store.mkdir(dir)
-    +top : U32 <- Store.top()
-    +path : String = dir ++ "/" ++ Store.pad(U32.inc(top)) ++ ".jsonl"
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
-    Store.fresh(res, path)
-    Store.save(path, Store.header(conn, cursor) ++ Store.lines(recs))
-    return U32.inc(top)
+    Store.save.in(dir, Store.pad(num) ++ ".jsonl", Store.header(conn, cursor) ++ Store.lines(recs))
 
 # a read's text, or stop
 def Store.text(res: Result<&1, &1, U32 & String, String>, +path: String) -> IO(String):
@@ -546,10 +604,81 @@ def Store.text(res: Result<&1, &1, U32 & String, String>, +path: String) -> IO(S
     case Done{text}:
       IO.pure(String, text)
 
+# a file's text, "" when it cannot be read
+def Store.peek(path: String) -> IO(String):
+  do IO<String>:
+    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
+    return Result.default(&1, &1, U32 & String, String, res, "")
+
 # a file's text, or stop
 def Store.read(+path: String) -> IO(String):
   do IO<String>:
     res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
+    Store.text(res, path)
+
+# the pieces an input may come in: 64 GB of 64 KiB each
+def Store.input.fuel() -> Nat:
+  1048576n
+
+# one piece: the next is read when it holds bytes, else the text is whole
+def Store.input.piece(
+  bytes: List<&2, U32>,
+  file: File,
+  st: U.Utf8,
+  next: File -> U.Utf8 -> IO(Result<&1, &1, U32 & String, String>)
+) -> IO(Result<&1, &1, U32 & String, String>):
+  match bytes:
+    case Nil{}:
+      do IO<Result<&1, &1, U32 & String, String>>:
+        File.close(file)
+        return Done{U.Utf8.text(st)}
+    case Con{byte, rest}:
+      next(file)(U.Utf8.feed(byte <> rest, st))
+
+# one read of the input: its piece, or the failure and the input closed
+def Store.input.got(
+  pair: File & Result<&1, &1, U32 & String, List<&2, U32>>,
+  st: U.Utf8,
+  next: File -> U.Utf8 -> IO(Result<&1, &1, U32 & String, String>)
+) -> IO(Result<&1, &1, U32 & String, String>):
+  match pair:
+    case (file, res):
+      match res:
+        case Fail{err}:
+          do IO<Result<&1, &1, U32 & String, String>>:
+            File.close(file)
+            return Fail{err}
+        case Done{bytes}:
+          Store.input.piece(bytes, file, st, next)
+
+# the input's pieces one after another until an empty one, and their text
+# (laws/InputBytesDecodeAsOneText.bend)
+def Store.input.go(fuel: Nat, file: File, st: U.Utf8) -> IO(Result<&1, &1, U32 & String, String>):
+  match fuel:
+    case 0n:
+      do IO<Result<&1, &1, U32 & String, String>>:
+        File.close(file)
+        return Fail{(27, "the input did not end")}
+    case 1n+rest:
+      do IO<Result<&1, &1, U32 & String, String>>:
+        pair : File & Result<&1, &1, U32 & String, List<&2, U32>> <- File.read_bytes(file, 65536)
+        Store.input.got(pair, st, open => now => Store.input.go(rest, open, now))
+
+# the text of an opened input, or the failed open
+def Store.input.open(res: Result<&1, &1, U32 & String, File>) -> IO(Result<&1, &1, U32 & String, String>):
+  match res:
+    case Fail{err}:
+      IO.pure(Result<&1, &1, U32 & String, String>, Fail{err})
+    case Done{file}:
+      Store.input.go(Store.input.fuel(), file, U.Utf8.none())
+
+# the text of a file or pipe, or stop. Not by `file.read`, which takes a pipe
+# in pieces too and decodes each by itself: a character that lay across two
+# was two or more U+FFFD
+def Store.input(+path: String) -> IO(String):
+  do IO<String>:
+    file : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    res : Result<&1, &1, U32 & String, String> <- Store.input.open(file)
     Store.text(res, path)
 
 # a record ahead of more, or None when either is missing
@@ -692,6 +821,19 @@ def Store.log.after(+num: U32) -> IO(List<&2, R.Record>):
 def Store.log() -> IO(List<&2, R.Record>):
   Store.log.after(0)
 
+# the records of the log batches from the one numbered num on, left of them,
+# in log order
+def Store.waiting(left: Nat, +num: U32) -> IO(List<&2, R.Record>):
+  match left:
+    case 0n:
+      IO.pure(List<&2, R.Record>, [])
+    case 1n+rest:
+      do IO<List<&2, R.Record>>:
+        path : String <- Store.batch.path(num)
+        b : Batch <- Store.batch.file(path)
+        more : List<&2, R.Record> <- Store.waiting(rest, U32.inc(num))
+        return List.append(&2, R.Record, Store.batch.recs(b), more)
+
 # the directory of the shards of one size
 def Store.dir(chars: U32) -> IO(String):
   Store.path("shards/" ++ U32.show(chars))
@@ -732,47 +874,20 @@ def Store.mark(chars: U32) -> IO(U32):
     res : Result<&1, &1, U32 & String, String> <- Sys.file.read(dir ++ "/covered.json")
     return Store.mark.of(res)
 
-# none when the mark is at the top batch, else the refusal telling the user
-# to run ingest
-def Store.behind.if(behind: Bool, +chars: U32, mark: U32, top: U32) -> Maybe<&2, String>:
-  match behind:
-    case False{}:
-      None{}
-    case True{}:
-      Some{"the " ++ U32.show(chars) ++ "-character shards hold log batches up to "
-        ++ U32.show(mark) ++ " of " ++ U32.show(top) ++ "; run episteme ingest"}
-
-# the refusal telling the user to run episteme ingest when the shards of one
-# size are behind the log: the mark is below the top batch (a size with no
-# directory has mark 0); none when they are not. Reads never write the shards
-def Store.behind(+chars: U32) -> IO(Maybe<&2, String>):
-  do IO<Maybe<&2, String>>:
-    +top : U32 <- Store.top()
+# what a read of the shards of one size does: goes on, knowing how many
+# batches of the log are not packed into them yet, or is refused with why
+# (Packed.ready). Reads never write the shards
+def Store.ready(+chars: U32) -> IO(Result<&2, &2, String, U32>):
+  do IO<Result<&2, &2, String, U32>>:
     +mark : U32 <- Store.mark(chars)
-    return Store.behind.if(U32.is_lt(mark, top), chars, mark, top)
-
-# nothing when there is no refusal, else stop with it
-def Store.ready.if(got: Maybe<&2, String>) -> IO(Unit):
-  match got:
-    case None{}:
-      IO.pure(Unit, Unit{})
-    case Some{why}:
-      Store.die(Unit, why)
-
-# stop, telling the user to run episteme ingest, when the shards of one
-# size are behind the log (Store.behind)
-def Store.ready(+chars: U32) -> IO(Unit):
-  do IO<Unit>:
-    got : Maybe<&2, String> <- Store.behind(chars)
-    Store.ready.if(got)
+    left : U32 <- Store.left(mark)
+    return K.Packed.ready(chars, mark, left)
 
 # record that every source of one size is caught up with log batch num
 def Store.mark.put(chars: U32, num: U32) -> IO(Unit):
   do IO<Unit>:
     +dir : String <- Store.dir(chars)
-    Store.mkdir(dir)
-    Store.save(dir ++ "/covered.json",
-      Json.print(Json.obj([("covered", Json.num(U32.show(num)))])) ++ "\n")
+    Store.save.in(dir, "covered.json", Json.print(Json.obj([("covered", Json.num(U32.show(num)))])) ++ "\n")
 
 # a parsed shard, or stop
 def Store.shard.of(got: Maybe<&2, S.Shard>, +path: String) -> IO(S.Shard):
@@ -816,57 +931,93 @@ def Store.tail.need(got: Maybe<&2, Tail>, +path: String) -> IO(Tail):
     case Some{t}:
       IO.pure(Tail, t)
 
-# stop when a source directory holds files but no tail.json: its tail is
-# lost, and packing on from an empty one would drop records and write over
-# frozen shard 1
-def Store.lost(empty: Bool, dir: String) -> IO(Unit):
-  match empty:
-    case True{}:
-      IO.pure(Unit, Unit{})
+# stop when a source directory without a tail.json holds a sizes file: that
+# is written after the tail, so its tail is lost, and packing on from an
+# empty one would drop records and write over frozen shard 1. A directory
+# without either is one whose first shards were not all written yet
+def Store.lost(sized: Bool, dir: String) -> IO(Unit):
+  match sized:
     case False{}:
+      IO.pure(Unit, Unit{})
+    case True{}:
       Store.die(Unit, dir ++ " has no tail.json; run episteme ingest --reshard")
 
-# stop when a swap of a source's shards was cut short between its two
-# renames: its old directory waits beside the new one with no directory in
-# its place
-def Store.torn(empty: Bool, old: String) -> IO(Unit):
-  match empty:
-    case True{}:
-      IO.pure(Unit, Unit{})
-    case False{}:
-      Store.die(Unit, old ++ " holds shards whose swap was cut short; run episteme ingest --reshard")
+# whether a file is among a directory's names
+def Store.has(+name: String, names: List<&2, String>) -> Bool:
+  match names:
+    case Nil{}:
+      False{}
+    case Con{one, rest}:
+      Bool.or(String.eq(one, name), Store.has(name, rest))
 
-# the tail from a read of tail.json, or None when there is none or its
-# directory does not exist; stop when the directory holds other files, or
-# when it does not exist and a swap of it was cut short
-def Store.tail.read(
-  res: Result<&1, &1, U32 & String, String>,
-  +path: String,
-  +dir: String,
-  +old: String
-) -> IO(Maybe<&2, Tail>):
+# remove a directory and everything under it
+def Store.remove(+path: String) -> IO(Unit):
+  do IO<Unit>:
+    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("rm", ["-rf", path], "", 65536, 600000)
+    Store.ran(res, "rm -rf " ++ path)
+
+# run `mv -T -- from to`
+def Store.mv(from: String, to: String) -> IO(Result<&1, &1, U32 & String, U32 & (String & String)>):
+  Process.run("mv", ["-T", "--", from, to], "", 65536, 600000)
+
+# rename a directory, or stop
+def Store.move(+from: String, +to: String) -> IO(Unit):
+  do IO<Unit>:
+    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Store.mv(from, to)
+    Store.ran(res, "mv -T " ++ from ++ " " ++ to)
+
+# put a source's old directory back when a swap of it was cut short between
+# two renames and left it beside, with none in its place: the batch the swap
+# was for is still above the mark, so the ingest that finds it packs it again
+def Store.untorn(torn: Bool, +old: String, +dir: String) -> IO(Unit):
+  match torn:
+    case False{}:
+      IO.pure(Unit, Unit{})
+    case True{}:
+      Store.move(old, dir)
+
+# the tail from a read of tail.json, or None when there is none; stop when
+# it is lost
+def Store.tail.read(res: Result<&1, &1, U32 & String, String>, +path: String, +dir: String) -> IO(Maybe<&2, Tail>):
   match res:
     case Fail{_err}:
       do IO<Maybe<&2, Tail>>:
         names : List<&2, String> <- Store.names(dir)
-        Store.lost(List.is_empty(&2, String, names), dir)
-        olds : List<&2, String> <- Store.names(old)
-        Store.torn(List.is_empty(&2, String, olds), old)
+        Store.lost(Store.has("sizes", names), dir)
         return None{}
     case Done{text}:
       do IO<Maybe<&2, Tail>>:
         t : Tail <- Store.tail.need(Store.tail.json(Json.parse(text)), path)
         return Some{t}
 
+# the tail of a source directory and the last batch packed into it, or None
+def Store.tail.in(+dir: String) -> IO(Maybe<&2, Tail>):
+  do IO<Maybe<&2, Tail>>:
+    +path : String = dir ++ "/tail.json"
+    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
+    Store.tail.read(res, path, dir)
+
+# a tail that was read; when there was none, the one of the directory a swap
+# cut short left beside, put back first
+def Store.tail.or(got: Maybe<&2, Tail>, +dir: String, +old: String) -> IO(Maybe<&2, Tail>):
+  match got:
+    case Some{t}:
+      IO.pure(Maybe<&2, Tail>, Some{t})
+    case None{}:
+      do IO<Maybe<&2, Tail>>:
+        names : List<&2, String> <- Store.names(dir)
+        olds : List<&2, String> <- Store.names(old)
+        Store.untorn(Bool.and(List.is_empty(&2, String, names), Bool.not(List.is_empty(&2, String, olds))), old, dir)
+        Store.tail.in(dir)
+
 # the tail of one source's shards of one size and the last batch packed
 # into it, or None
 def Store.tail(+chars: U32, +src: String) -> IO(Maybe<&2, Tail>):
   do IO<Maybe<&2, Tail>>:
     +dir : String <- Store.src(chars, src)
-    +path : String = dir ++ "/tail.json"
-    +old : String <- Store.swap(chars, src)
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
-    Store.tail.read(res, path, dir, old ++ ".old")
+    +tmp : String <- Store.swap(chars, src)
+    got : Maybe<&2, Tail> <- Store.tail.in(dir)
+    Store.tail.or(got, dir, tmp ++ ".old")
 
 # a shard's file text by whether it is frozen
 def Store.content.if(frozen: Bool, sh: S.Shard, covered: U32) -> String:
@@ -901,401 +1052,339 @@ def Store.put.go(ss: List<&2, S.Shard>, +dir: String, +covered: U32) -> IO(Unit)
       IO.pure(Unit, Unit{})
     case Con{+sh, rest}:
       do IO<Unit>:
-        Store.save(dir ++ "/" ++ Store.file(sh), Store.content(sh, covered))
+        Store.save.in(dir, Store.file(sh), Store.content(sh, covered))
         Store.put.go(rest, dir, covered)
 
-# a frozen shard's size: its code points, its paragraphs, the latest ts
-# among its records ("" when it holds none), and how many records start in
-# it (its items from a record's first paragraph)
-type Sz is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
-  Sz{chars: U32, paras: U32, last: String, recs: U32}
+# --- which shards a source has ---
 
-# 1 for an item from its record's first paragraph, else 0
-def Store.start(it: S.Item) -> U32:
-  match it:
-    case S.Item{_rec, from, _upto}:
-      Bool.pick(U32, U32.is_eq(from, 1), 1, 0)
+# the sizes in a file a source had before its sizes file held its set, none
+# when there is no such file
+def Store.old(path: String) -> IO(List<&2, K.Sz>):
+  do IO<List<&2, K.Sz>>:
+    text : String <- Store.peek(path)
+    return K.Packed.old(text)
 
-# how many records start among items
-def Store.starts(its: List<&2, S.Item>) -> U32:
-  match its:
-    case Nil{}:
-      0
-    case Con{it, rest}:
-      U32.add(Store.start(it), Store.starts(rest))
+# the set of shards a source directory's sizes file holds, or None
+def Store.set.file(dir: String) -> IO(Maybe<&2, K.Held>):
+  do IO<Maybe<&2, K.Held>>:
+    text : String <- Store.peek(dir ++ "/sizes")
+    return K.Packed.read(text)
 
-# the later of two ts: string order is time order
-def Store.later(+one: String, +two: String) -> String:
-  Bool.pick(String, String.is_ge(one, two), one, two)
+# the shard in a source directory's file for the number num, or None
+def Store.numbered(dir: String, num: U32) -> IO(Maybe<&2, S.Shard>):
+  do IO<Maybe<&2, S.Shard>>:
+    text : String <- Store.peek(dir ++ "/" ++ Store.pad(num) ++ ".json")
+    return S.Shard.of_json(text)
 
-# the latest ts among the records of items, at least floor
-def Store.last(its: List<&2, S.Item>, +floor: String) -> String:
-  match its:
-    case Nil{}:
-      floor
-    case Con{it, rest}:
-      match it:
-        case S.Item{rec, _from, _upto}:
-          Store.last(rest, Store.later(E.Excerpt.ts(rec), floor))
-
-# how many paragraphs a shard holds: one label each
-def Store.paras(sh: S.Shard) -> Nat:
-  List.length(&2, S.Shard.Label(), S.Shard.labels(sh))
-
-# sz ahead of rest when keep
-def Store.sizes.if(keep: Bool, sz: Sz, rest: List<&2, Sz>) -> List<&2, Sz>:
-  match keep:
-    case True{}:
-      sz <> rest
-    case False{}:
-      rest
-
-# the sizes of the frozen shards of ss, in order
-def Store.sizes.of(ss: List<&2, S.Shard>) -> List<&2, Sz>:
-  match ss:
-    case Nil{}:
-      []
-    case Con{+sh, rest}:
-      match sh:
-        case S.Shard{_n, +items, _sources, chars, frozen}:
-          Store.sizes.if(frozen,
-            Sz{chars, U32.from_nat(Store.paras(sh)), Store.last(items, ""), Store.starts(items)},
-            Store.sizes.of(rest))
-
-# the sizes of the shards of ss that are not frozen (the tail), in order
-def Store.tailsz.of(ss: List<&2, S.Shard>) -> List<&2, Sz>:
-  match ss:
-    case Nil{}:
-      []
-    case Con{+sh, rest}:
-      match sh:
-        case S.Shard{_n, +items, _sources, chars, frozen}:
-          Store.sizes.if(Bool.not(frozen),
-            Sz{chars, U32.from_nat(Store.paras(sh)), Store.last(items, ""), Store.starts(items)},
-            Store.tailsz.of(rest))
-
-# sizes as JSON values, each [chars, paras, last, recs]
-def Store.sizes.json(szs: List<&2, Sz>) -> List<&2, Value.Json>:
-  match szs:
-    case Nil{}:
-      []
-    case Con{sz, rest}:
-      match sz:
-        case Sz{chars, paras, last, recs}:
-          Json.arr([Json.num(U32.show(chars)), Json.num(U32.show(paras)), Json.str(last),
-            Json.num(U32.show(recs))]) <> Store.sizes.json(rest)
-
-# a size of its four values, or None when one is missing
-def Store.sz.all(
-  chars: Maybe<&2, U32>,
-  paras: Maybe<&2, U32>,
-  last: Maybe<&2, String>,
-  recs: Maybe<&2, U32>
-) -> Maybe<&2, Sz>:
-  match chars paras last recs:
-    case Some{c} Some{p} Some{t} Some{r}:
-      Some{Sz{c, p, t, r}}
-    case _ _ _ _:
-      None{}
-
-# a size of the values after its third, or None
-def Store.sz.fourth(
-  first: Value.Json,
-  second: Value.Json,
-  third: Value.Json,
-  rest: List<&2, Value.Json>
-) -> Maybe<&2, Sz>:
-  match rest:
-    case Nil{}:
-      None{}
-    case Con{fourth, _more}:
-      Store.sz.all(Json.as_u32(first), Json.as_u32(second), Json.as_str(third), Json.as_u32(fourth))
-
-# a size of the values after its second, or None
-def Store.sz.third(first: Value.Json, second: Value.Json, rest: List<&2, Value.Json>) -> Maybe<&2, Sz>:
-  match rest:
-    case Nil{}:
-      None{}
-    case Con{third, more}:
-      Store.sz.fourth(first, second, third, more)
-
-# a size of the values after its first, or None
-def Store.sz.rest(first: Value.Json, rest: List<&2, Value.Json>) -> Maybe<&2, Sz>:
-  match rest:
-    case Nil{}:
-      None{}
-    case Con{second, more}:
-      Store.sz.third(first, second, more)
-
-# a size of the items of [chars, paras, last, recs], or None
-def Store.sz.of(got: Maybe<&2, List<&2, Value.Json>>) -> Maybe<&2, Sz>:
+# the tail's shard when it is the one numbered num, else the one in the
+# file for that number
+def Store.shard.or(got: Maybe<&2, Tail>, dir: String, +num: U32) -> IO(Maybe<&2, S.Shard>):
   match got:
     case None{}:
-      None{}
-    case Some{js}:
-      match js:
-        case Nil{}:
-          None{}
-        case Con{first, rest}:
-          Store.sz.rest(first, rest)
+      Store.numbered(dir, num)
+    case Some{Tail{+sh, _covered}}:
+      Bool.pick(IO(Maybe<&2, S.Shard>), K.Packed.is(sh, num), IO.pure(Maybe<&2, S.Shard>, Some{sh}),
+        Store.numbered(dir, num))
 
-# sz ahead of rest when there is one
-def Store.sz.some(got: Maybe<&2, Sz>, rest: List<&2, Sz>) -> List<&2, Sz>:
+# the shard numbered num of a source directory whose tail had that number:
+# the tail while it has it, else the file it froze into, or None
+def Store.shard.open(+dir: String, +num: U32) -> IO(Maybe<&2, S.Shard>):
+  do IO<Maybe<&2, S.Shard>>:
+    text : String <- Store.peek(dir ++ "/tail.json")
+    Store.shard.or(Store.tail.json(Json.parse(text)), dir, num)
+
+# a shard, or stop when its source directory lacks it
+def Store.shard.need(got: Maybe<&2, S.Shard>, dir: String, num: U32) -> IO(S.Shard):
   match got:
     case None{}:
-      rest
-    case Some{sz}:
-      sz <> rest
+      Store.die(S.Shard, dir ++ " has no shard " ++ U32.show(num) ++ "; run episteme ingest --reshard")
+    case Some{sh}:
+      IO.pure(S.Shard, sh)
 
-# the sizes among JSON values, in order; a value that is no size is left out
-def Store.szs.of(js: List<&2, Value.Json>) -> List<&2, Sz>:
-  match js:
-    case Nil{}:
-      []
-    case Con{+item, rest}:
-      Store.sz.some(Store.sz.of(S.Shard.arr(item)), Store.szs.of(rest))
+# the sizes of count frozen shards of a source directory from the one
+# numbered num on, read from their files
+def Store.szs(count: Nat, +num: U32, +dir: String) -> IO(List<&2, K.Sz>):
+  match count:
+    case 0n:
+      IO.pure(List<&2, K.Sz>, [])
+    case 1n+rest:
+      do IO<List<&2, K.Sz>>:
+        got : Maybe<&2, S.Shard> <- Store.numbered(dir, num)
+        sh : S.Shard <- Store.shard.need(got, dir, num)
+        more : List<&2, K.Sz> <- Store.szs(rest, U32.inc(num), dir)
+        return K.Packed.size(sh) <> more
 
-# the sizes of a parsed sizes file, none when it is no array
-def Store.szs.json(got: Maybe<&2, Value.Json>) -> List<&2, Sz>:
-  match got:
-    case None{}:
-      []
-    case Some{+js}:
-      Store.szs.of(Maybe.default(&2, List<&2, Value.Json>, S.Shard.arr(js), []))
-
-# a source directory's sizes file: the sizes of its frozen shards, in
-# order; none when the file is missing or is no array
-def Store.sizes(+dir: String) -> IO(List<&2, Sz>):
-  do IO<List<&2, Sz>>:
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(dir ++ "/sizes")
-    return Store.szs.json(Json.parse(Result.default(&1, &1, U32 & String, String, res, "")))
-
-# a source directory's tailsize file: the size of its tail, or none when
-# the file is missing, is no array or holds no size
-def Store.tailsize(+dir: String) -> IO(List<&2, Sz>):
-  do IO<List<&2, Sz>>:
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(dir ++ "/tailsize")
-    return Store.szs.json(Json.parse(Result.default(&1, &1, U32 & String, String, res, "")))
-
-# the number of the first shard of ss, 0 when there is none
-def Store.first(ss: List<&2, S.Shard>) -> U32:
-  match ss:
-    case Nil{}:
-      0
-    case Con{sh, _rest}:
-      match sh:
-        case S.Shard{n, _items, _sources, _chars, _frozen}:
-          n
-
-# a tail's shard
-def Store.tail.shard(tail: Tail) -> S.Shard:
-  match tail:
-    case Tail{sh, _covered}:
-      sh
-
-# the shard in a file: tail.json holds the tail beside its covered batch
-def Store.shard.named(tail: Bool, +path: String) -> IO(S.Shard):
-  match tail:
-    case False{}:
-      Store.shard(path)
-    case True{}:
-      do IO<S.Shard>:
-        text : String <- Store.read(path)
-        t : Tail <- Store.tail.need(Store.tail.json(Json.parse(text)), path)
-        return Store.tail.shard(t)
-
-# the shards in the named files, in order
-def Store.shards.go(names: List<&2, String>, +dir: String) -> IO(List<&2, S.Shard>):
-  match names:
-    case Nil{}:
-      IO.pure(List<&2, S.Shard>, [])
-    case Con{+name, rest}:
-      do IO<List<&2, S.Shard>>:
-        sh : S.Shard <- Store.shard.named(String.eq(name, "tail.json"), dir ++ "/" ++ name)
-        more : List<&2, S.Shard> <- Store.shards.go(rest, dir)
-        return sh <> more
-
-# the shards in a source directory, frozen ones in ascending number, then
-# the tail; stop when the tail is lost
-def Store.shards.in(+dir: String) -> IO(List<&2, S.Shard>):
-  do IO<List<&2, S.Shard>>:
-    +names : List<&2, String> <- Store.names(dir)
-    Store.lost(List.any(~&2, ~String, ~(name => String.eq(name, "tail.json")), names), dir)
-    Store.shards.go(List.filter(~String, ~(name => String.ends_with(name, ".json")), names), dir)
-
-# write a source directory's sizes file after its shards ss were written:
-# the sizes it held and those of the frozen shards of ss when it held one
-# for every frozen shard before them, else the sizes of the frozen shards
-# the directory holds, read from their files
-def Store.sizes.write(fits: Bool, old: List<&2, Sz>, ss: List<&2, S.Shard>, +dir: String) -> IO(Unit):
+# the sizes known of a source's frozen shards when there are count of them,
+# else those of the shards in its directory
+def Store.szs.known(known: List<&2, K.Sz>, fits: Bool, count: Nat, dir: String) -> IO(List<&2, K.Sz>):
   match fits:
     case True{}:
-      Store.save(dir ++ "/sizes",
-        Json.print(Json.arr(Store.sizes.json(List.append(&2, Sz, old, Store.sizes.of(ss))))) ++ "\n")
+      IO.pure(List<&2, K.Sz>, known)
     case False{}:
-      do IO<Unit>:
-        all : List<&2, S.Shard> <- Store.shards.in(dir)
-        Store.save(dir ++ "/sizes", Json.print(Json.arr(Store.sizes.json(Store.sizes.of(all)))) ++ "\n")
+      Store.szs(count, 1, dir)
 
-# bring a source directory's sizes file up to date with the shards ss just
-# written there
-def Store.sizes.put(+dir: String, +ss: List<&2, S.Shard>) -> IO(Unit):
-  do IO<Unit>:
-    +old : List<&2, Sz> <- Store.sizes(dir)
-    Store.sizes.write(U32.is_eq(U32.inc(U32.from_nat(List.length(&2, Sz, old))), Store.first(ss)),
-      old, ss, dir)
-
-# write one source's shards of one size: each frozen one as <n>.json, the
-# tail as tail.json with covered, the last log batch packed, in order, so
-# the tail is written last, and then the sizes file. The tailsize file is
-# emptied before the shards are written and holds the tail's size only
-# after them, so it never holds the size of a tail other than the one in
-# tail.json
-def Store.put_shards(chars: U32, src: String, +ss: List<&2, S.Shard>, +covered: U32) -> IO(Unit):
-  do IO<Unit>:
-    +dir : String <- Store.src(chars, src)
-    Store.mkdir(dir)
-    Store.save(dir ++ "/tailsize", "[]\n")
-    Store.put.go(ss, dir, covered)
-    Store.sizes.put(dir, ss)
-    Store.save(dir ++ "/tailsize", Json.print(Json.arr(Store.sizes.json(Store.tailsz.of(ss)))) ++ "\n")
-
-# the shards in a directory when picked, else none
-def Store.shards.if(picked: Bool, +dir: String) -> IO(List<&2, S.Shard>):
-  match picked:
-    case True{}:
-      Store.shards.in(dir)
-    case False{}:
-      IO.pure(List<&2, S.Shard>, [])
-
-# the shards of the named source directories whose source sels picks, in
-# name order
-def Store.shards.dirs(names: List<&2, String>, +sels: List<&2, F.Sel>, +dir: String) -> IO(List<&2, S.Shard>):
-  match names:
-    case Nil{}:
-      IO.pure(List<&2, S.Shard>, [])
-    case Con{+name, rest}:
-      do IO<List<&2, S.Shard>>:
-        ss : List<&2, S.Shard> <- Store.shards.if(F.Filter.reads(sels, name), dir ++ "/" ++ name)
-        more : List<&2, S.Shard> <- Store.shards.dirs(rest, sels, dir)
-        return List.append(&2, S.Shard, ss, more)
-
-# the shards of one size of every source a selector of sels picks
-# (Filter.reads; the empty prefix picks every source): source directories
-# in name order, each one's frozen shards in ascending number, then its
-# tail; a name Shard.undir reads as no source is skipped
-def Store.shards(chars: U32, +sels: List<&2, F.Sel>) -> IO(List<&2, S.Shard>):
-  do IO<List<&2, S.Shard>>:
-    +dir : String <- Store.dir(chars)
-    names : List<&2, String> <- Store.names(dir)
-    Store.shards.dirs(names, sels, dir)
-
-# a shard as a question first sees it. A frozen shard whose source has a
-# sizes file is not read: shard holds its number, its source, its code
-# points and no items, sized its paragraph count and path its file. A
-# shard that was read has no count and no path. last is an unread shard's
-# latest record ts and recs how many records start in it
-type Light is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
-  Light{shard: S.Shard, sized: Maybe<&2, Nat>, path: String, last: String, recs: U32}
-
-# shards that were read, as lights
-def Store.light.loaded(ss: List<&2, S.Shard>) -> List<&2, Light>:
-  match ss:
-    case Nil{}:
-      []
-    case Con{sh, rest}:
-      Light{sh, None{}, "", "", 0} <> Store.light.loaded(rest)
-
-# the number of a frozen shard's file name <n>.json, or 0
-def Store.shard.num(+name: String) -> U32:
-  Maybe.default(&2, U32, U32.read(String.take(name, Nat.sub(String.length(name), 5n))), 0)
-
-# the light of the frozen shard in the file name, from its size
-def Store.light.one(+name: String, sz: Sz, dir: String, src: String) -> Light:
-  match sz:
-    case Sz{chars, paras, last, recs}:
-      Light{S.Shard{Store.shard.num(name), [], [src], chars, True{}}, Some{U32.to_nat(paras)},
-        dir ++ "/" ++ name, last, recs}
-
-# the lights of the frozen shards in the named files, beside their sizes
-def Store.light.frozen(names: List<&2, String>, szs: List<&2, Sz>, +dir: String, +src: String) -> List<&2, Light>:
-  match names szs:
-    case Con{name, rest} Con{sz, more}:
-      Store.light.one(name, sz, dir, src) <> Store.light.frozen(rest, more, dir, src)
-    case _ _:
-      []
-
-# name ahead of rest unless it is the tail's
-def Store.frozen.if(tail: Bool, name: String, rest: List<&2, String>) -> List<&2, String>:
+# how many frozen shards come before a tail
+def Store.before(tail: S.Shard) -> Nat:
   match tail:
-    case True{}:
-      rest
+    case S.Shard{n, _items, _sources, _chars, _frozen}:
+      Nat.sub(U32.to_nat(n), 1n)
+
+# the set of the shards in a source directory with the tail tail, that of
+# before being st, from the sizes known of its frozen shards when they are as
+# many as come before the tail
+def Store.set.made(tail: Tail, +known: List<&2, K.Sz>, st: K.Held, dir: String) -> IO(K.Held):
+  match tail:
+    case Tail{+sh, covered}:
+      do IO<K.Held>:
+        +count : Nat = Store.before(sh)
+        szs : List<&2, K.Sz> <- Store.szs.known(known, Nat.is_eq(List.length(&2, K.Sz, known), count), count, dir)
+        return K.Packed.mended(st, covered, szs, sh)
+
+# the set read last when the sizes file holds one by now, else the one made
+def Store.set.later(got: Maybe<&2, K.Held>, made: K.Held) -> Maybe<&2, K.Held>:
+  match got:
+    case Some{set}:
+      Some{set}
+    case None{}:
+      Some{made}
+
+# the set of a source whose sizes file holds none: of the sizes old and the
+# tail's size tsz when the directory has as many frozen shards as sizes and
+# there is one, else from its files. A batch packed meanwhile writes the set
+# first, so a sizes file that holds one after the files were read is right
+def Store.set.old(tsz: List<&2, K.Sz>, +old: List<&2, K.Sz>, fits: Bool, +dir: String) -> IO(Maybe<&2, K.Held>):
+  match tsz fits:
+    case Con{sz, _rest} True{}:
+      IO.pure(Maybe<&2, K.Held>, Some{K.Held{0, 0, old, sz}})
+    case _ _:
+      do IO<Maybe<&2, K.Held>>:
+        +path : String = dir ++ "/tail.json"
+        text : String <- Store.read(path)
+        t : Tail <- Store.tail.need(Store.tail.json(Json.parse(text)), path)
+        +made : K.Held <- Store.set.made(t, old, K.Packed.none(), dir)
+        got : Maybe<&2, K.Held> <- Store.set.file(dir)
+        return Store.set.later(got, made)
+
+# how many of a directory's names are of shards
+def Store.jsons(names: List<&2, String>) -> Nat:
+  List.length(&2, String, List.filter(~String, ~(name => String.ends_with(name, ".json")), names))
+
+# the set of a source whose sizes file holds none, by whether it has a
+# tail: none yet without one (stop when the tail is lost)
+def Store.set.named(tail: Bool, +names: List<&2, String>, +dir: String) -> IO(Maybe<&2, K.Held>):
+  match tail:
     case False{}:
-      name <> rest
+      do IO<Maybe<&2, K.Held>>:
+        Store.lost(Store.has("sizes", names), dir)
+        return None{}
+    case True{}:
+      do IO<Maybe<&2, K.Held>>:
+        +old : List<&2, K.Sz> <- Store.old(dir ++ "/sizes")
+        tsz : List<&2, K.Sz> <- Store.old(dir ++ "/tailsize")
+        Store.set.old(tsz, old, Nat.is_eq(1n+List.length(&2, K.Sz, old), Store.jsons(names)), dir)
 
-# the names of files but the tail's
-def Store.frozen(names: List<&2, String>) -> List<&2, String>:
-  match names:
+# the set a source's sizes file held, else what its directory shows
+def Store.set.or(got: Maybe<&2, K.Held>, +dir: String) -> IO(Maybe<&2, K.Held>):
+  match got:
+    case Some{set}:
+      IO.pure(Maybe<&2, K.Held>, Some{set})
+    case None{}:
+      do IO<Maybe<&2, K.Held>>:
+        +names : List<&2, String> <- Store.names(dir)
+        Store.set.named(Store.has("tail.json", names), names, dir)
+
+# the shards a source directory has, or None when it has none yet
+def Store.set(+dir: String) -> IO(Maybe<&2, K.Held>):
+  do IO<Maybe<&2, K.Held>>:
+    got : Maybe<&2, K.Held> <- Store.set.file(dir)
+    Store.set.or(got, dir)
+
+# --- a source's shards read whole ---
+
+# sh ahead of more, or None when either is missing
+def Store.shard.cons(got: Maybe<&2, S.Shard>, more: Maybe<&2, List<&2, S.Shard>>) -> Maybe<&2, List<&2, S.Shard>>:
+  match got more:
+    case Some{sh} Some{rest}:
+      Some{sh <> rest}
+    case _ _:
+      None{}
+
+# the frozen shards of a source directory from the one numbered num on,
+# count of them, then its tail, or None when one is missing
+def Store.shards.read(count: Nat, +num: U32, +dir: String) -> IO(Maybe<&2, List<&2, S.Shard>>):
+  match count:
+    case 0n:
+      do IO<Maybe<&2, List<&2, S.Shard>>>:
+        tail : Maybe<&2, S.Shard> <- Store.shard.open(dir, num)
+        return Store.shard.cons(tail, Some{[]})
+    case 1n+rest:
+      do IO<Maybe<&2, List<&2, S.Shard>>>:
+        sh : Maybe<&2, S.Shard> <- Store.numbered(dir, num)
+        more : Maybe<&2, List<&2, S.Shard>> <- Store.shards.read(rest, U32.inc(num), dir)
+        return Store.shard.cons(sh, more)
+
+# the shards read of a set, when no swap came between: their source's sizes
+# file still names the swap the set does
+def Store.shards.same(same: Bool, got: Maybe<&2, List<&2, S.Shard>>) -> Maybe<&2, List<&2, S.Shard>>:
+  match same:
+    case True{}:
+      got
+    case False{}:
+      None{}
+
+# the shards of a set, frozen ones in ascending number, then the tail; none
+# when there is no set; None when they went while they were read
+def Store.shards.of(set: Maybe<&2, K.Held>, +dir: String) -> IO(Maybe<&2, List<&2, S.Shard>>):
+  match set:
+    case None{}:
+      IO.pure(Maybe<&2, List<&2, S.Shard>>, Some{[]})
+    case Some{K.Held{_covered, +swap, frozen, _tail}}:
+      do IO<Maybe<&2, List<&2, S.Shard>>>:
+        got : Maybe<&2, List<&2, S.Shard>> <- Store.shards.read(List.length(&2, K.Sz, frozen), 1, dir)
+        now : Maybe<&2, K.Held> <- Store.set.file(dir)
+        return Store.shards.same(K.Packed.still(now, swap), got)
+
+# the shards read, else what follows
+def Store.shards.or(
+  got: Maybe<&2, List<&2, S.Shard>>,
+  next: Unit -> IO(List<&2, S.Shard>)
+) -> IO(List<&2, S.Shard>):
+  match got:
+    case Some{ss}:
+      IO.pure(List<&2, S.Shard>, ss)
+    case None{}:
+      next(Unit{})
+
+# the shards of a source directory, read again when they went meanwhile,
+# tries times at most, then stop
+def Store.shards.go(tries: Nat, +dir: String) -> IO(List<&2, S.Shard>):
+  match tries:
+    case 0n:
+      Store.die(List<&2, S.Shard>, dir ++ " lacks a shard its sizes file names; run episteme ingest --reshard")
+    case 1n+more:
+      do IO<List<&2, S.Shard>>:
+        set : Maybe<&2, K.Held> <- Store.set(dir)
+        got : Maybe<&2, List<&2, S.Shard>> <- Store.shards.of(set, dir)
+        Store.shards.or(got, _u => Store.shards.go(more, dir))
+
+# the shards a source directory has, frozen ones in ascending number, then
+# the tail; none when it has none yet
+def Store.held(dir: String) -> IO(List<&2, S.Shard>):
+  Store.shards.go(3n, dir)
+
+# --- writing a source's shards ---
+
+# empty the file a source kept its tail's size in before its sizes file held
+# its set, when there is one: nothing keeps it right from here on
+def Store.unsized(old: List<&2, K.Sz>, +dir: String) -> IO(Unit):
+  match old:
     case Nil{}:
-      []
-    case Con{+name, rest}:
-      Store.frozen.if(String.eq(name, "tail.json"), name, Store.frozen(rest))
+      IO.pure(Unit, Unit{})
+    case Con{_sz, _rest}:
+      Store.save(dir ++ "/tailsize", "[]\n")
 
-# a source directory's tail as a light: unread, numbered num, from the size
-# its tailsize file holds; read when the file holds none
-def Store.light.tail(tsz: List<&2, Sz>, num: U32, +dir: String, src: String) -> IO(Light):
-  match tsz:
-    case Nil{}:
-      do IO<Light>:
-        tail : S.Shard <- Store.shard.named(True{}, dir ++ "/tail.json")
-        return Light{tail, None{}, "", "", 0}
-    case Con{sz, _rest}:
-      match sz:
-        case Sz{chars, paras, last, recs}:
-          IO.pure(Light, Light{S.Shard{num, [], [src], chars, False{}}, Some{U32.to_nat(paras)},
-            dir ++ "/tail.json", last, recs})
+# make and write the set of a source directory with the tail tail, that of
+# before being st
+def Store.set.write(tail: Tail, known: List<&2, K.Sz>, st: K.Held, +dir: String) -> IO(K.Held):
+  do IO<K.Held>:
+    +set : K.Held <- Store.set.made(tail, known, st, dir)
+    Store.save(dir ++ "/sizes", K.Packed.text(set))
+    return set
 
-# a source directory's lights: its frozen shards unread, and its tail too
-# when the directory holds its size, when sized; else every shard read
-def Store.light.pick(
-  sized: Bool,
-  +frozen: List<&2, String>,
-  szs: List<&2, Sz>,
-  files: List<&2, String>,
+# whether a set covers the batch a tail does
+def Store.covers(set: K.Held, tail: Tail) -> Bool:
+  match set tail:
+    case K.Held{covered, _swap, _frozen, _tail} Tail{_sh, upto}:
+      U32.is_eq(covered, upto)
+
+# the set when right, else the one made of the sizes it has, its swap and
+# the files, and written
+def Store.mend.if(right: Bool, +set: K.Held, tail: Tail, dir: String) -> IO(K.Held):
+  match right:
+    case True{}:
+      IO.pure(K.Held, set)
+    case False{}:
+      Store.set.write(tail, K.Packed.sizes(set), set, dir)
+
+# the set got when it covers the batch its directory's tail does, else the
+# one made from the files and written
+def Store.mend.of(got: Maybe<&2, K.Held>, +tail: Tail, +dir: String) -> IO(K.Held):
+  match got:
+    case Some{+set}:
+      Store.mend.if(Store.covers(set, tail), set, tail, dir)
+    case None{}:
+      do IO<K.Held>:
+        old : List<&2, K.Sz> <- Store.old(dir ++ "/sizes")
+        set : K.Held <- Store.set.write(tail, old, K.Packed.none(), dir)
+        tsz : List<&2, K.Sz> <- Store.old(dir ++ "/tailsize")
+        Store.unsized(tsz, dir)
+        return set
+
+# the set of a source directory that has the tail tail, its sizes file
+# written first when it does not hold it: an ingest cut short after the tail
+# leaves the set of before the batch there, and a source written before
+# there were sets has none
+def Store.mend(+dir: String, tail: Tail) -> IO(K.Held):
+  do IO<K.Held>:
+    got : Maybe<&2, K.Held> <- Store.set.file(dir)
+    Store.mend.of(got, tail, dir)
+
+# write the shards ss after a source's frozen ones, the set set, covering
+# the log batch covered: each frozen one as <n>.json, the tail as tail.json,
+# and last the sizes file with the set after them, from which on a question
+# reads them
+def Store.put_shards(+dir: String, set: K.Held, +ss: List<&2, S.Shard>, +covered: U32) -> IO(Unit):
+  do IO<Unit>:
+    Store.put.go(ss, dir, covered)
+    Store.save(dir ++ "/sizes", K.Packed.text(K.Packed.next(set, covered, ss)))
+
+# --- shards as a question first sees them ---
+
+# a shard that was not read: shard holds its number, its source, its code
+# points and no items; paras is its paragraph count, dir its source's
+# directory, swap the batch that last packed its source again from shard 1,
+# last its latest record ts and recs how many records start in it
+type Light is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
+  Light{shard: S.Shard, paras: Nat, dir: String, swap: U32, last: String, recs: U32}
+
+# the light of the shard numbered num, from its size
+def Store.light.one(sz: K.Sz, num: U32, frozen: Bool, dir: String, src: String, swap: U32) -> Light:
+  match sz:
+    case K.Sz{chars, paras, last, recs}:
+      Light{S.Shard{num, [], [src], chars, frozen}, U32.to_nat(paras), dir, swap, last, recs}
+
+# the lights of the frozen shards of the sizes szs, numbered from num, then
+# of the tail
+def Store.light.go(
+  szs: List<&2, K.Sz>,
+  tail: K.Sz,
+  +num: U32,
   +dir: String,
-  +src: String
-) -> IO(List<&2, Light>):
-  match sized:
-    case True{}:
-      do IO<List<&2, Light>>:
-        tsz : List<&2, Sz> <- Store.tailsize(dir)
-        tail : Light <- Store.light.tail(tsz, U32.inc(U32.from_nat(List.length(&2, String, frozen))), dir, src)
-        return List.append(&2, Light, Store.light.frozen(frozen, szs, dir, src), [tail])
-    case False{}:
-      do IO<List<&2, Light>>:
-        ss : List<&2, S.Shard> <- Store.shards.go(files, dir)
-        return Store.light.loaded(ss)
+  +src: String,
+  +swap: U32
+) -> List<&2, Light>:
+  match szs:
+    case Nil{}:
+      [Store.light.one(tail, num, False{}, dir, src, swap)]
+    case Con{sz, rest}:
+      Store.light.one(sz, num, True{}, dir, src, swap)
+        <> Store.light.go(rest, tail, U32.inc(num), dir, src, swap)
 
-# the lights of the source src in its directory, frozen shards in ascending
-# number, then the tail; stop when the tail is lost. The frozen shards are
-# left unread when the directory has a tail and its sizes file holds one
-# size for each of them
-def Store.light.in(+dir: String, src: String) -> IO(List<&2, Light>):
-  do IO<List<&2, Light>>:
-    +names : List<&2, String> <- Store.names(dir)
-    +tail : Bool = List.any(~&2, ~String, ~(name => String.eq(name, "tail.json")), names)
-    Store.lost(tail, dir)
-    +files : List<&2, String> = List.filter(~String, ~(name => String.ends_with(name, ".json")), names)
-    +frozen : List<&2, String> = Store.frozen(files)
-    +szs : List<&2, Sz> <- Store.sizes(dir)
-    Store.light.pick(Bool.and(tail, U32.is_eq(U32.from_nat(List.length(&2, Sz, szs)),
-      U32.from_nat(List.length(&2, String, frozen)))), frozen, szs, files, dir, src)
+# the lights of a set, none when there is none
+def Store.light.of(set: Maybe<&2, K.Held>, dir: String, src: String) -> List<&2, Light>:
+  match set:
+    case None{}:
+      []
+    case Some{K.Held{_covered, swap, frozen, tail}}:
+      Store.light.go(frozen, tail, 1, dir, src, swap)
 
-# the lights in a directory when picked, else none
+# the lights of the source src in its directory when picked, else none
 def Store.light.if(picked: Bool, +dir: String, src: String) -> IO(List<&2, Light>):
   match picked:
     case True{}:
-      Store.light.in(dir, src)
+      do IO<List<&2, Light>>:
+        set : Maybe<&2, K.Held> <- Store.set(dir)
+        return Store.light.of(set, dir, src)
     case False{}:
       IO.pure(List<&2, Light>, [])
 
@@ -1312,13 +1401,45 @@ def Store.light.dirs(names: List<&2, String>, +sels: List<&2, F.Sel>, +dir: Stri
         more : List<&2, Light> <- Store.light.dirs(rest, sels, dir)
         return List.append(&2, Light, ls, more)
 
-# Store.shards as lights: the same shards in the same order, a frozen shard
-# of a source with a sizes file left unread
+# the shards of one size of every source a selector of sels picks
+# (Filter.reads; the empty prefix picks every source), as lights: source
+# directories in name order, each one's frozen shards in ascending number,
+# then its tail; a name Shard.undir reads as no source is skipped
 def Store.light(chars: U32, +sels: List<&2, F.Sel>) -> IO(List<&2, Light>):
   do IO<List<&2, Light>>:
     +dir : String <- Store.dir(chars)
     names : List<&2, String> <- Store.names(dir)
     Store.light.dirs(names, sels, dir)
+
+# the shard of a light's number in its source directory
+def Store.lit.read(shard: S.Shard, dir: String) -> IO(Maybe<&2, S.Shard>):
+  match shard:
+    case S.Shard{n, _items, _sources, _chars, frozen}:
+      match frozen:
+        case True{}:
+          Store.numbered(dir, n)
+        case False{}:
+          Store.shard.open(dir, n)
+
+# the shard when no swap came between, else None
+def Store.lit.same(same: Bool, got: Maybe<&2, S.Shard>) -> Maybe<&2, S.Shard>:
+  match same:
+    case True{}:
+      got
+    case False{}:
+      None{}
+
+# a light's shard read whole, whatever was packed after it was seen: its
+# paragraphs then are the first it has now, under the same labels
+# (laws/QuestionsRunWhileIngestWrites.bend); None when its source was
+# packed again from shard 1 meanwhile, or its file is gone
+def Store.lit(light: Light) -> IO(Maybe<&2, S.Shard>):
+  match light:
+    case Light{shard, _paras, +dir, swap, _last, _recs}:
+      do IO<Maybe<&2, S.Shard>>:
+        got : Maybe<&2, S.Shard> <- Store.lit.read(shard, dir)
+        now : Maybe<&2, K.Held> <- Store.set.file(dir)
+        return Store.lit.same(K.Packed.still(now, swap), got)
 
 # every source: the empty prefix
 def Store.every() -> List<&2, F.Sel>:
@@ -1376,9 +1497,7 @@ def Store.cache.of(res: Result<&1, &1, U32 & String, String>) -> U32:
 def Store.cache(conn: String, num: U32) -> IO(Unit):
   do IO<Unit>:
     +dir : String <- Store.path("state")
-    Store.mkdir(dir)
-    Store.save(dir ++ "/" ++ conn ++ ".json",
-      Json.print(Json.obj([("batch", Json.num(U32.show(num)))])) ++ "\n")
+    Store.save.in(dir, conn ++ ".json", Json.print(Json.obj([("batch", Json.num(U32.show(num)))])) ++ "\n")
 
 # cursor when it is conn's, else cur
 def Store.mine.if(hit: Bool, cursor: String, cur: String) -> String:
@@ -1427,56 +1546,41 @@ def Store.cursor(+conn: String) -> IO(String):
     +got : String <- Store.scan(Store.after(names, U32.sub(from, U32.min(from, 1))), dir, conn, "")
     Store.cursor.if(Bool.and(String.is_empty(got), U32.is_ne(from, 0)), got, names, dir, conn)
 
-# remove a directory and everything under it
-def Store.remove(+path: String) -> IO(Unit):
-  do IO<Unit>:
-    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("rm", ["-rf", path], "", 65536, 600000)
-    Store.ran(res, "rm -rf " ++ path)
-
-# run `mv -T -- from to`
-def Store.mv(from: String, to: String) -> IO(Result<&1, &1, U32 & String, U32 & (String & String)>):
-  Process.run("mv", ["-T", "--", from, to], "", 65536, 600000)
-
-# rename a directory, or stop
-def Store.move(+from: String, +to: String) -> IO(Unit):
-  do IO<Unit>:
-    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Store.mv(from, to)
-    Store.ran(res, "mv -T " ++ from ++ " " ++ to)
-
-# the shards a source's directory holds, none when it holds no file
-def Store.held.if(empty: Bool, +dir: String) -> IO(List<&2, S.Shard>):
-  match empty:
+# put the directory tmp in the place of dir: the two exchanged in one step,
+# or, where the system or its mv cannot, dir renamed to old and tmp into its
+# place, between which there is no directory there
+def Store.exchange.if(done: Bool, +tmp: String, +dir: String, +old: String) -> IO(Unit):
+  match done:
     case True{}:
-      IO.pure(List<&2, S.Shard>, [])
+      IO.pure(Unit, Unit{})
     case False{}:
-      Store.shards.in(dir)
+      do IO<Unit>:
+        Store.remove(old)
+        Store.move(dir, old)
+        Store.move(tmp, dir)
+        Store.remove(old)
 
-# the shards in a source's directory, frozen ones in ascending number, then
-# the tail; none when the directory is missing or empty; stop when the
-# tail is lost
-def Store.held(+dir: String) -> IO(List<&2, S.Shard>):
-  do IO<List<&2, S.Shard>>:
-    names : List<&2, String> <- Store.names(dir)
-    Store.held.if(List.is_empty(&2, String, names), dir)
+# whether a program ran and exited 0
+def Store.worked(res: Result<&1, &1, U32 & String, U32 & (String & String)>) -> Bool:
+  match res:
+    case Fail{_err}:
+      False{}
+    case Done{(code, _out)}:
+      U32.is_eq(code, 0)
 
 # replace all of one source's shards of one size with ss: they are written,
-# with their sizes and tailsize, to the swap directory, then the source's
-# directory is renamed to <swap>.old, the swap directory renamed into its
-# place and the old one removed. A reader sees the old shards or the new,
-# and a run cut short between the renames leaves <swap>.old with no source
-# directory, which Store.tail refuses until a reshard
+# with their sizes file, to the swap directory, which is then exchanged with
+# the source's, and what was there is removed. A reader sees the old shards
+# or the new
 def Store.swap_shards(+chars: U32, +src: String, +ss: List<&2, S.Shard>, +covered: U32) -> IO(Unit):
   do IO<Unit>:
     +dir : String <- Store.src(chars, src)
     +tmp : String <- Store.swap(chars, src)
-    +old : String = tmp ++ ".old"
     Store.remove(tmp)
-    Store.remove(old)
-    Store.mkdir(tmp)
     Store.put.go(ss, tmp, covered)
-    Store.save(tmp ++ "/sizes", Json.print(Json.arr(Store.sizes.json(Store.sizes.of(ss)))) ++ "\n")
-    Store.save(tmp ++ "/tailsize", Json.print(Json.arr(Store.sizes.json(Store.tailsz.of(ss)))) ++ "\n")
+    Store.save(tmp ++ "/sizes", K.Packed.text(K.Packed.again(covered, ss)))
     Store.mkdir(dir)
-    Store.move(dir, old)
-    Store.move(tmp, dir)
-    Store.remove(old)
+    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mv",
+      ["--exchange", "-T", "--", tmp, dir], "", 65536, 600000)
+    Store.exchange.if(Store.worked(res), tmp, dir, tmp ++ ".old")
+    Store.remove(tmp)

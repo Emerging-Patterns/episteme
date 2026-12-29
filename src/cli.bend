@@ -135,7 +135,7 @@ def Cli.stat.source(srcs: List<&2, String>) -> String:
       src
 
 # the counts of one light added: a shard that was read by its items, an
-# unread one (a frozen shard of one source) by what its source's sizes file
+# unread one (a shard of one source) by what its source's sizes file
 # holds
 def Cli.stat.light(sized: Maybe<&2, Nat>, +shard: S.Shard, recs: U32, sts: List<&2, Stat>) -> List<&2, Stat>:
   match sized:
@@ -183,6 +183,17 @@ def Cli.cut.last(+str: String, +sep: Char) -> Maybe<&2, Cut>:
 # `<id>` or `<id>#<n>` as a Want
 def Cli.want(+arg: String) -> Want:
   Cli.want.cut(Cli.cut.last(arg, '#'), arg)
+
+# a wanted record, or the refusal when its id is "": no record has that id
+# (laws/ShowWantsIdAndParagraph.bend), and every shard would be read for it
+def Cli.named(wt: Want) -> Result<&2, &2, String, Want>:
+  match wt:
+    case Want{id, num}:
+      match id:
+        case SNil{}:
+          Fail{"show needs an id"}
+        case SCon{chr, rest}:
+          Done{Want{SCon{chr, rest}, num}}
 
 # True when the text starts with "."
 def Cli.dot(str: String) -> Bool:

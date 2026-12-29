@@ -7,9 +7,11 @@
 # the run (tests/fixtures/ranker.py), the best ranked printed and all of it
 # kept in run files, by `ask` and by the tool, a paragraph that holds the
 # question passed over, a reader that tells the run's reads in its answer
-# to the notice asked for none and printed as one asked for each, and a run's
-# depth said by the flag, the tool's argument or the settings. EPISTEME names the binary
-# (default bin/episteme); python3 is the MCP client and the ranking reader.
+# to the notice asked for none and printed as one asked for each, a run's
+# depth said by the flag, the tool's argument or the settings, a reader that
+# cannot rank the run asked once more and then the question refused with its
+# reason, and one that ranks no run and names more than fits said to have
+# printed nothing. EPISTEME names the binary (default bin/episteme); python3 is the MCP client and the ranking reader.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -208,5 +210,68 @@ out=$(call ask '{"question": "what", "filter": "book:tiny/", "depth": 1}')
 [ "$(said)" = 1 ] && [ "$(printf '%s\n' "$out" | grep -c '^#[0-9]*: ')" = 1 ] || fail "the tool's depth 1 was not the run's: $(said): $out"
 out=$(call ask '{"question": "what", "filter": "book:tiny/", "depth": "deep"}')
 [ "$out" = "True	--depth takes a whole number of tokens, not deep" ] || fail "the tool's refusal of a bad depth: $out"
+
+# a reader that knows of runs and cannot rank this one: the question is asked
+# once more and then refused with the reason, and no shard is read alone,
+# whose answer would be the footer of a record that holds nothing
+kill "$tpid"; wait "$tpid" 2> /dev/null || true
+turn() {  # the reader at tport started again another way
+  [ -z "$tpid" ] || { kill "$tpid" 2> /dev/null; wait "$tpid" 2> /dev/null || true; }
+  python3 "$here/fixtures/ranker.py" "$tport" "$1" &
+  tpid=$!
+  for _ in $(seq 100); do
+    python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$tport/health', timeout=1)" 2> /dev/null && return
+    sleep 0.1
+  done
+  fail "the reader did not start: $1"
+}
+count() { python3 -c "import json, urllib.request; got = json.load(urllib.request.urlopen('http://127.0.0.1:$tport/asked', timeout=5)); print(got['notices'], got['reads'])"; }
+pool() { printf '{"shard_tokens": 100, "chars_per_token": 8000, "pool": [%s], "budget_tokens": %s}\n' "$1" "$2" > "$EPISTEME_HOME/config.json"; }
+one="[\"http://127.0.0.1:$tport\", 2]"
+tpid=
+pool "$one" 60000
+turn break
+code=0; "$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || code=$?
+[ "$code" = 2 ] && [ ! -s "$work/out.txt" ] || fail "a run no reader could rank: exit $code: $(cat "$work/out.txt")"
+grep -q "the record was not searched: the reader at http://127.0.0.1:$tport could not rank the run: HTTP 500: .*no room" "$work/err.txt" \
+  || fail "the refusal of a run no reader could rank: $(cat "$work/err.txt")"
+[ "$(count)" = "2 0" ] || fail "a reader that cannot rank a run had notices and reads: $(count)"
+out=$(call ask '{"question": "what", "filter": "book:tiny/"}')
+case "$out" in "True	the record was not searched: "*"no room"*) ;; *) fail "the tool's refusal of a run no reader could rank: $out" ;; esac
+
+# a dead instance beside it changes nothing; a reader that can read the run
+# is asked for all of it, and the one that broke for none
+pool "[\"http://127.0.0.1:1\", 2], $one" 60000
+"$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" && fail "a dead reader beside one that broke answered"
+grep -q "could not rank the run: HTTP 500" "$work/err.txt" || fail "the refusal beside a dead reader: $(cat "$work/err.txt")"
+pool "$one, [\"http://127.0.0.1:$rport\", 2]" 60000
+"$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask of a reader beside one that broke: $(cat "$work/err.txt")"
+grep -v '^wall time: ' "$work/out.txt" | cmp -s - "$work/asked.cut" || fail "one reader beside one that broke answers otherwise: $(tail -n 5 "$work/out.txt")"
+case "$(count)" in *" 0") ;; *) fail "a reader that broke was asked for shards: $(count)" ;; esac
+
+# one that breaks once is asked again, and its note ends the footer
+pool "$one" 60000
+turn once
+"$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask of a reader that broke once: $(cat "$work/err.txt")"
+[ "$(tail -n 1 "$work/out.txt")" = "one shard by its words" ] || fail "the reader's note does not end the footer: $(tail -n 5 "$work/out.txt")"
+grep -v '^wall time: \|^one shard by its words$' "$work/out.txt" | cmp -s - "$work/asked.cut" || fail "a run asked again prints otherwise: $(tail -n 5 "$work/out.txt")"
+pool "$one, $one" 60000
+"$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask of two readers with a note: $(cat "$work/err.txt")"
+[ "$(tail -n 1 "$work/out.txt")" = "one shard by its words" ] || fail "the footer holds the note of a reader whose reads it did not take: $(tail -n 5 "$work/out.txt")"
+
+# a reader that ranks no run and names more than the budget: nothing is
+# printed, and the answer says so and where it is
+turn alone
+pool "$one" 1
+"$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask of a reader that ranks nothing: $(cat "$work/err.txt")"
+grep -q '^Nothing is printed above: the readers named more than a question prints and ranked none of it before the rest. All of it is in ' "$work/out.txt" \
+  || fail "a run of which nothing is printed does not say so: $(cat "$work/out.txt")"
+[ "$(tail -n 1 "$work/out.txt")" = "nothing is printed, and the readers did name paragraphs: more than a question prints, none ranked before the rest" ] \
+  || fail "the footer of a run of which nothing is printed: $(tail -n 5 "$work/out.txt")"
+"$bin" ask --json --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask --json of a reader that ranks nothing: $(cat "$work/err.txt")"
+grep -q '^nothing is printed, and the readers did name paragraphs' "$work/err.txt" || fail "--json does not say that nothing is printed: $(cat "$work/err.txt")"
+pool "$one" 60000
+"$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask of a reader that ranks nothing, whole: $(cat "$work/err.txt")"
+grep -v '^wall time: ' "$work/out.txt" | cmp -s - "$work/asked.cut" || fail "a reader sent each shard answers otherwise: $(tail -n 5 "$work/out.txt")"
 
 echo "serve: ok"

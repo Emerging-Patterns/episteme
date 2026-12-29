@@ -12,7 +12,8 @@
 # main.bend's pure parts live in src/cli.bend. What the shell does is trusted
 # in each module's header, and its defs and types no law can import carry
 # `# noqa: L001` with the reason; tests/smoke.sh runs it end
-# to end on records given as JSON lines, and tests/live.sh, run by hand, runs the reader pool against live readers.
+# to end on records given as JSON lines, tests/beside.py asks while an ingest
+# writes, and tests/live.sh, run by hand, runs the reader pool against live readers.
 #
 # The first file of each family opens with what the family is about:
 # laws/ParagraphsAreNonBlankRuns.bend (paragraphs),
@@ -23,6 +24,7 @@
 # laws/SinceKeepsRecentShards.bend (--since),
 # laws/ResolveKeepsNamedParagraphs.bend (excerpts),
 # laws/IngestKeepsRecordsThatFit.bend (ingest),
+# laws/QuestionsRunWhileIngestWrites.bend (questions beside an ingest),
 # laws/RecordsInputChanges.bend (records given as JSON lines),
 # laws/LiveKeepsLastVersion.bend (current records: changes and removals;
 # laws/ChangedRecordKeepsItsPlace.bend says where a changed one is kept),
@@ -75,6 +77,7 @@ import ./laws/FrozenShardsFitCap.bend as FrozenShardsFitCap
 import ./laws/FullTailStaysOpen.bend as FullTailStaysOpen
 import ./laws/HitsCountRecalled.bend as HitsCountRecalled
 import ./laws/IngestKeepsRecordsThatFit.bend as IngestKeepsRecordsThatFit
+import ./laws/InputBytesDecodeAsOneText.bend as InputBytesDecodeAsOneText
 import ./laws/LeadingBlankLinesDropped.bend as LeadingBlankLinesDropped
 import ./laws/LiveKeepsLastVersion.bend as LiveKeepsLastVersion
 import ./laws/LongParaLineIsNoRecord.bend as LongParaLineIsNoRecord
@@ -109,6 +112,7 @@ import ./laws/RecordsSplitOnlyWhenTooBig.bend as RecordsSplitOnlyWhenTooBig
 import ./laws/ReplyIsOkOrFailed.bend as ReplyIsOkOrFailed
 import ./laws/ReplyReadsLabelsAndTimings.bend as ReplyReadsLabelsAndTimings
 import ./laws/ReplyReadsRanks.bend as ReplyReadsRanks
+import ./laws/QuestionsRunWhileIngestWrites.bend as QuestionsRunWhileIngestWrites
 import ./laws/RankedReadNamesShard.bend as RankedReadNamesShard
 import ./laws/RequestAdmitsOnlyLabels.bend as RequestAdmitsOnlyLabels
 import ./laws/RunNoticeNamesShards.bend as RunNoticeNamesShards
@@ -149,3 +153,4 @@ import ./laws/TotalsRowOfTwo.bend as TotalsRowOfTwo
 import ./laws/TotalSumsRows.bend as TotalSumsRows
 import ./laws/TouchingSpanNotRecalled.bend as TouchingSpanNotRecalled
 import ./laws/TruncatedLineIsNoRecord.bend as TruncatedLineIsNoRecord
+import ./laws/UnrankedRunIsSaid.bend as UnrankedRunIsSaid

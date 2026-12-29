@@ -13,9 +13,11 @@ first until BUDGET tokens (characters / 2.55), or until the notice's "depth"
 when the question says one that is less (laws/DepthLimitsARankedRun.bend: a
 caller that reads only what is printed has the run sifted no deeper, and
 episteme then reads fewer shards from their files), and answers "ranked": true
-when its store held every named shard, with "states", how many of the
+when its store held every named shard (503 when it held only some,
+laws/UnrankedRunIsSaid.bend), with "states", how many of the
 run's shard states it found on the GPU, in RAM, on disk, or had to prefill,
-and how many it did not need ("kept"), and with "reads", every shard's
+and how many it did not need ("kept") or had no room for ("words", said to
+whoever asked in "note"), and with "reads", every shard's
 share of the run in the notice's order, each the string a read's reply
 holds: {"ids": [...], "ranks": [...]}, beside each label its place among
 those the run took, 1 the best. episteme takes those and asks for no shard
@@ -41,6 +43,18 @@ little, sometimes nothing, and episteme then delivers no excerpt. FLOOR is
 in the units of the word nulls' score (WORDNULLS above 0). A question that
 names no author has no floor: there it cuts the weaker paragraphs beside a
 strong one, which an answer of several paragraphs needs.
+
+A run is ranked whatever room the device has. A shard's first reading takes
+memory in proportion to its length, and the GPU's tier gives up its states
+for it. When there is no room even so (the shard is longer than the card can
+read, or other programs hold its memory), the shard has no attention scores:
+its paragraphs stand by their word score, with the run's mean for the other,
+and under an author's name those that hold a word of the question are taken.
+That finds less in them: over 136 questions with the longest sixth of each
+run's shards read so, three in ten of the paragraphs they would have had
+among the first 4,000 tokens stayed there, and nine in ten of the whole
+answer. So whoever asked is told, and the first question RETRY_S seconds
+later tries the shard again.
 
 The ranking fuses two scores of each paragraph: BM25 (k1 1.2, b 0.75,
 lowercase words, light suffix stemming), and the attention score minus the
@@ -127,8 +141,9 @@ shard two gigabytes, a pass over long shards one and a half, of which
 f2pass keeps the buffers): when the device has no room for a call, f2pass
 first gives back what no call has in hand and tries again, and if there is
 still none the reader drops the GIVE_GB of the tier used least recently and
-calls again, twice at most (roomy). So CACHE_GB is chosen for speed, near
-what the card holds, and not for the largest call.
+calls again, then twice as much, until there is room or the tier is empty
+(roomy). So CACHE_GB is chosen for speed, near what the card holds, and not
+for the largest call.
 
 The scoring is done in passes (model.tail), the GPU lock held for one pass
 at a time: up to BATCH shards, each scored for several questions at once.
@@ -188,7 +203,7 @@ memory is within MARGIN_GB of the limit, since what the process holds beyond
 the tier varies.
 
 env: EPISTEME_HOME, PORT (18112), WARM (1), BUDGET (32000), SHARD_BUDGET (120),
-CACHE_GB (7), GIVE_GB (1), RAM_GB (24), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), TERMS_MAX (4096), WORDS_MB (64), SHARDS_MAX (2048), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
+CACHE_GB (7), GIVE_GB (1), RETRY_S (600), RAM_GB (24), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), TERMS_MAX (4096), WORDS_MB (64), SHARDS_MAX (2048), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
 F2_STATES ($EPISTEME_HOME/f2/states), F2_SCORES ($EPISTEME_HOME/f2/scores.f2), F2_BOOK ($EPISTEME_HOME/f2/book.f2),
 F2_TAIL (none).
 
@@ -234,6 +249,7 @@ NULL_SCALE = float(os.environ.get("NULL_SCALE", "1.0"))
 TERMS_MAX = int(os.environ.get("TERMS_MAX", "4096"))
 WORDS_BYTES = float(os.environ.get("WORDS_MB", "64")) * 1048576
 GIVE_BYTES = float(os.environ.get("GIVE_GB", "1")) * 1e9
+RETRY = float(os.environ.get("RETRY_S", "600"))
 BATCH = int(os.environ.get("BATCH", "8"))
 PASS = min(int(os.environ.get("PASS", "768")), model.TOKENS)
 LOTS_MAX = int(os.environ.get("LOTS", "4"))
@@ -253,6 +269,7 @@ META = threading.RLock()  # TERMS, LOTS, SCORES, RUNS and the store
 WANT = [0]  # runs waiting for or holding the GPU lock
 BUSY = [0]  # runs being scored
 PENDING_WN = []  # (k, state, na) waiting for a batched word-null remake under the GPU lock
+FULL = {}  # shard key -> when the device last had no room for the shard, for RETRY seconds: no run gives up the GPU's tier for it again so soon
 
 
 class Turn:
@@ -670,19 +687,36 @@ class States:
 
 def roomy(call):
     """call(), a call of the model's; and when the device has no room for
-    it, though f2pass gave back what no call had in hand, again with the
-    GIVE_BYTES of the GPU's tier used least recently given up, twice at
-    most. So the tier's size says how many states are at hand and not what
-    the largest call may need beside them: the first reading of a long
-    shard takes two gigabytes of its own, a pass over long shards one and a
-    half. The states a pass has in hand are its own for as long as it holds
-    them; those given up are unpacked again when they are next asked"""
-    for left in (2, 1, 0):
+    it, though f2pass gave back what no call had in hand, again with states
+    of the GPU's tier given up, those used least recently first: GIVE_BYTES
+    of them, then twice that, until there is room or the tier is empty
+    (NoRoom then: other programs hold the device's memory, or the call needs
+    more than it has). So the tier's size says how many states are at hand
+    and not what the largest call may need beside them: a shard's first
+    reading takes room in proportion to its length, gigabytes for the
+    longest. The states a pass has in hand are its own for as long as it
+    holds them; those given up are unpacked again when they are next asked"""
+    most = GIVE_BYTES
+    while True:
         try:
             return call()
         except f2pass.NoRoom:
-            if not left or not STATES.give(GIVE_BYTES):
+            if not STATES.give(most):
                 raise
+            most *= 2
+
+
+def scored(states, qs):
+    """each state's scores for each question (model.tail), in passes of half
+    as many shards while the device has no room for one of all; None for a
+    shard it has none for alone"""
+    try:
+        return roomy(lambda: model.tail(states, qs))
+    except f2pass.NoRoom:
+        if len(states) < 2:
+            return [None]
+        half = len(states) // 2
+        return scored(states[:half], qs) + scored(states[half:], qs)
 
 
 TERMS = collections.OrderedDict()  # shard key -> its words' paragraphs and its paragraphs' lengths
@@ -925,7 +959,9 @@ class Run:
     def __init__(self, shards):
         self.shards = shards
         self.serial = next(SERIAL)
-        self.came = collections.Counter()  # where attention found each shard's state: gpu, ram, disk, prefill; kept, when its scores were kept and no state was needed
+        # where attention found each shard's state: gpu, ram, disk, prefill; kept, when its scores were kept and no state
+        # was needed; words, when the device had no room for it and it has its word score alone
+        self.came = collections.Counter()
         self.keys = [key_of(s) for s in shards]
         if len(shards) < 2:  # a shard read alone: made as it is asked, and no set of shards gives up its place for it
             self.lot = Lot(shards, self.keys)
@@ -984,6 +1020,9 @@ class Run:
                     SCORES.move_to_end((k, q, self.many))
                     self.got[i] = SCORES[(k, q, self.many)]
                     self.came["kept"] += 1
+                elif time.time() - FULL.get(k, -RETRY) < RETRY:
+                    self.got[i] = None
+                    self.came["words"] += 1
         self.need = {}  # shard key -> the places in the run of the shards with that text, not scored yet
         for i, k in enumerate(self.keys):
             if i not in self.got:
@@ -1003,10 +1042,25 @@ class Run:
                 ASKING.pop(self.serial, None)
                 for k in [k for k in STAGED if not any(k in r.need for r in ASKING.values())]:
                     del STAGED[k]  # staged for this run alone, and it is done or has failed
+        # a shard without attention scores has the mean of the others', which adds nothing to its paragraphs or takes from
+        # them once the scores are put in standard units: they stand among the run's by their words
+        read = [x for scores in self.got.values() if scores is not None for x in scores] if self.came["words"] else []
+        mean = sum(read) / max(len(read), 1)
         out = array.array("f")
-        for i in range(len(self.shards)):
-            out.extend(self.got[i])
+        for i, sh in enumerate(self.shards):
+            out.extend(self.got[i] if self.got[i] is not None else [mean] * len(sh["spans"]))
         return out
+
+    def full(self, k, runs):
+        """the device has no room for the shard k, with nothing else of the
+        tier's there: the runs that wait for it do without its attention
+        scores"""
+        FULL[k] = time.time()
+        print("no room for a shard of %d characters: ranked by its words" % len(self.shards[self.keys.index(k)]["text"]), file=sys.stderr, flush=True)
+        for r in runs:
+            for i in r.need.pop(k):
+                r.got[i] = None
+                r.came["words"] += 1
 
     def stage(self, taken=()):
         """up to AHEAD of this run's next states the GPU lacks, staged for
@@ -1047,14 +1101,25 @@ class Run:
             self.stage(taken)
             taken.add(k)
             where = k in STATES.gpu and "gpu" or k in STATES.ram and "ram" or STATES.kept(k) and "disk" or "prefill"
-            state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial, self.pool, among)
+            try:
+                state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial, self.pool, among)
+            except f2pass.NoRoom:
+                self.full(k, runs)
+                continue
             batch.append((k, state, null, where))
         self.stage(taken)
+        keep = True
         if PENDING_WN:
-            filled = STATES.wordnulls(list(PENDING_WN), self.pool)
+            try:
+                filled = STATES.wordnulls(list(PENDING_WN), self.pool)
+            except f2pass.NoRoom:  # scored less their "N/A" scores this once
+                filled, keep = {}, False
             del PENDING_WN[:]
             batch = [(k, st, filled.get(k, null), where) for k, st, null, where in batch]
-        for (k, _state, null, where), row in zip(batch, roomy(lambda: model.tail([b[1] for b in batch], qs))):
+        for (k, _state, null, where), row in zip(batch, scored([b[1] for b in batch], qs) if batch else ()):
+            if row is None:
+                self.full(k, runs)
+                continue
             for r in runs:
                 for i in r.need.pop(k):
                     nvec = null
@@ -1063,6 +1128,8 @@ class Run:
                     score = f2pass.less(row[qs.index(r.q)], nvec, roots(r.shards[i]))  # less the null, over the root: in single precision, step by step
                     r.got[i] = score
                     r.came[where] += 1
+                    if not keep:
+                        continue
                     with META:
                         SCORES[(k, r.q, r.many)] = score
                         CHANGED[0] = True
@@ -1090,8 +1157,10 @@ class Run:
         # mean and deviation; plus NEIGHBOUR times the better of its two neighbours' in its shard (a paragraph next to
         # a strong one is likelier to bear on the question than one that stands alone); plus SHARD times the best in
         # its shard (a shard that holds a strong paragraph is likelier to hold others that bear on it)
-        order = f2pass.fuse(self.bm25(q), att, lot.shard, WEIGHT, NEIGHBOUR, SHARD)
-        reach = [x >= FLOOR for x in att] if who else None
+        bm = self.bm25(q)
+        order = f2pass.fuse(bm, att, lot.shard, WEIGHT, NEIGHBOUR, SHARD)
+        # of a shard without attention scores, the paragraphs that hold a word of the question
+        reach = [x >= FLOOR if self.got[lot.paras[i][0]] is not None else bm[i] > 0 for i, x in enumerate(att)] if who else None
         used, taken = 0.0, []
         for i in order:
             if who and (lot.authors[i] not in who or not reach[i]):
@@ -1114,14 +1183,22 @@ STORE = store.Store()
 RUNS = collections.OrderedDict()  # question -> ({shard key: (label number, rank) pairs}, {(source, n): shard key})
 
 
+class Lacking(Exception):
+    """the store holds some of a run's shards and not the others"""
+
+
 def notice(question, names, who=(), depth=None):
     """rank the run's shards, for the authors in who when any are named, and
     no deeper than depth tokens when the question says one (else BUDGET);
     answers how many of the names the store holds, where the run found
-    their states, and each held shard's read (told), in the names' order"""
+    their states, and each held shard's read (told), in the names' order.
+    Lacking when the store holds only some of them, as one does that was
+    packed since the question listed its shards: nothing is ranked then"""
     with META:
         found = [((nm["source"], int(nm["n"])), STORE.shard(nm["source"], int(nm["n"]))) for nm in names]
     found = [(nm, s) for nm, s in found if s]
+    if 0 < len(found) < len(names):
+        raise Lacking("the store holds %d of the run's %d shards" % (len(found), len(names)))
     shards = [s for _, s in found]
     run = Run(shards)
     picks = run.pick(question, min(BUDGET, depth) if depth else BUDGET, who) if shards else {}
@@ -1192,9 +1269,10 @@ class Handler(BaseHTTPRequestHandler):
                 req, t = self.body(), time.time()
                 n, came, reads = notice(req["question"], req["shards"], frozenset(req.get("authors") or ()),
                                         float(req["depth"]) if req.get("depth") else None)
-                ranked = n > 0 and n == len(req["shards"])
+                words = came.get("words", 0)
+                note = {"note": "%d of the run's %d shards ranked by their words alone: the reader's device had no room to read them" % (words, n)}
                 return self.send(200, {"shards": n, "ms": round((time.time() - t) * 1000), "states": came,
-                                       "ranked": ranked, **({"reads": reads} if ranked else {})})
+                                       "ranked": n > 0, **({"reads": reads} if n else {}), **(note if words else {})})
             if self.path == "/v1/episteme/read":
                 req, t = self.body(), time.time()
                 labels = answer_named(req["source"], int(req["n"]), req["question"])
@@ -1207,6 +1285,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self.send(404, {"error": "not found"})
             ms = (time.time() - t) * 1000
+        except Lacking as e:
+            return self.send(503, {"error": str(e)})
         except Exception as e:
             traceback.print_exc()  # the reply holds the error's first line; where it came from goes to the log
             return self.send(500, {"error": repr(e)[:300]})

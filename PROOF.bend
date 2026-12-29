@@ -32,6 +32,7 @@ import ./proofs/FrozenShardsFitCap.bend as PFrozenShardsFitCap
 import ./proofs/FullTailStaysOpen.bend as PFullTailStaysOpen
 import ./proofs/HitsCountRecalled.bend as PHitsCountRecalled
 import ./proofs/IngestKeepsRecordsThatFit.bend as PIngestKeepsRecordsThatFit
+import ./proofs/InputBytesDecodeAsOneText.bend as PInputBytesDecodeAsOneText
 import ./proofs/LeadingBlankLinesDropped.bend as PLeadingBlankLinesDropped
 import ./proofs/LiveKeepsLastVersion.bend as PLiveKeepsLastVersion
 import ./proofs/LongParaLineIsNoRecord.bend as PLongParaLineIsNoRecord
@@ -66,6 +67,7 @@ import ./proofs/RecordsSplitOnlyWhenTooBig.bend as PRecordsSplitOnlyWhenTooBig
 import ./proofs/ReplyIsOkOrFailed.bend as PReplyIsOkOrFailed
 import ./proofs/ReplyReadsLabelsAndTimings.bend as PReplyReadsLabelsAndTimings
 import ./proofs/ReplyReadsRanks.bend as PReplyReadsRanks
+import ./proofs/QuestionsRunWhileIngestWrites.bend as PQuestionsRunWhileIngestWrites
 import ./proofs/RankedReadNamesShard.bend as PRankedReadNamesShard
 import ./proofs/RequestAdmitsOnlyLabels.bend as PRequestAdmitsOnlyLabels
 import ./proofs/RunNoticeNamesShards.bend as PRunNoticeNamesShards
@@ -106,3 +108,4 @@ import ./proofs/TotalsRowOfTwo.bend as PTotalsRowOfTwo
 import ./proofs/TotalSumsRows.bend as PTotalSumsRows
 import ./proofs/TouchingSpanNotRecalled.bend as PTouchingSpanNotRecalled
 import ./proofs/TruncatedLineIsNoRecord.bend as PTruncatedLineIsNoRecord
+import ./proofs/UnrankedRunIsSaid.bend as PUnrankedRunIsSaid

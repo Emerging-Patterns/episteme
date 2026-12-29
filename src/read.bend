@@ -297,6 +297,49 @@ def Read.code(rs: List<&2, Read>) -> U32:
     case Con{r, rest}:
       Read.code.if(Read.ok(r), _u => Read.code(rest))
 
+# --- shards that went while they were read ---
+
+# the number in the run of the shard a read is of
+def Read.shard(rd: Read) -> U32:
+  match rd:
+    case Read{shard, _inst, _labels, _ranks, _ok, _why, _pn, _pm, _cn, _ms}:
+      shard
+
+# whether num is among nums
+def Read.has(+num: U32, nums: List<&2, U32>) -> Bool:
+  match nums:
+    case Nil{}:
+      False{}
+    case Con{one, rest}:
+      Bool.or(U32.is_eq(num, one), Read.has(num, rest))
+
+# why the read of a shard that is gone failed
+def Read.gone.why() -> String:
+  String.concat(["it is no longer in the store as it was read: its source was packed again meanwhile, ",
+    "so ask again; if that does not help, run episteme ingest --reshard"])
+
+# the read failed when its shard is gone, else as it is
+def Read.gone.if(gone: Bool, rd: Read) -> Read:
+  match gone:
+    case False{}:
+      rd
+    case True{}:
+      match rd:
+        case Read{shard, inst, _labels, _ranks, _ok, _why, _pn, _pm, _cn, _ms}:
+          Read.fail(shard, inst, Read.gone.why())
+
+# a read, failed when its shard is among the ones gone
+def Read.gone.one(gone: List<&2, U32>, +rd: Read) -> Read:
+  Read.gone.if(Read.has(Read.shard(rd), gone), rd)
+
+# the reads, those of the shards gone failed
+def Read.gone(rs: List<&2, Read>, +gone: List<&2, U32>) -> List<&2, Read>:
+  match rs:
+    case Nil{}:
+      []
+    case Con{rd, rest}:
+      Read.gone.one(gone, rd) <> Read.gone(rest, gone)
+
 # True when excerpts of chars code points fit the budget of budget tokens
 # at per / 100 characters a token
 def Read.fits(chars: Nat, budget: U32, per: U32) -> Bool:
@@ -307,6 +350,104 @@ def Read.n(sh: S.Shard) -> U32:
   match sh:
     case S.Shard{n, _items, _sources, _chars, _frozen}:
       n
+
+# --- shards that grew while they were read ---
+
+# a label and the ranks beside it ahead of the ones kept, unless it is late
+def Read.seen.put(
+  late: Bool,
+  label: String,
+  rank: List<&2, U32>,
+  kept: List<&2, String> & List<&2, U32>
+) -> List<&2, String> & List<&2, U32>:
+  match late:
+    case True{}:
+      kept
+    case False{}:
+      (ls, rks) = kept
+      (label <> ls, List.append(&2, U32, rank, rks))
+
+# a read's labels but for those of the paragraphs late, and the rank each
+# kept one had
+def Read.seen.go(
+  ls: List<&2, String>,
+  rks: List<&2, U32>,
+  +late: List<&2, S.Shard.Label()>
+) -> List<&2, String> & List<&2, U32>:
+  match ls rks:
+    case Nil{} _:
+      ([], [])
+    case Con{+l, rest} Nil{}:
+      Read.seen.put(E.Excerpt.known(l, late), l, [], Read.seen.go(rest, [], late))
+    case Con{+l, rest} Con{rk, more}:
+      Read.seen.put(E.Excerpt.known(l, late), l, [rk], Read.seen.go(rest, more, late))
+
+# the read with the kept labels and ranks for its own
+def Read.seen.with(rd: Read, kept: List<&2, String> & List<&2, U32>) -> Read:
+  match rd:
+    case Read{shard, inst, _labels, _ranks, ok, why, pn, pm, cn, ms}:
+      (ls, rks) = kept
+      Read{shard, inst, ls, rks, ok, why, pn, pm, cn, ms}
+
+# a read without the labels of the paragraphs late
+def Read.seen.one(+rd: Read, late: List<&2, S.Shard.Label()>) -> Read:
+  match rd:
+    case Read{_shard, _inst, labels, ranks, _ok, _why, _pn, _pm, _cn, _ms}:
+      Read.seen.with(rd, Read.seen.go(labels, ranks, late))
+
+# a shard of a run, by its number there, and the labels of the paragraphs it
+# has by now after the ones it had when the run began
+type Grown is Data:
+  Grown{shard: U32, late: List<&2, S.Shard.Label()>}
+
+# a shard that grew ahead of the others, one that did not left out
+def Read.grown.put(late: List<&2, S.Shard.Label()>, num: U32, rest: List<&2, Grown>) -> List<&2, Grown>:
+  match late:
+    case Nil{}:
+      rest
+    case Con{one, more}:
+      Grown{num, one <> more} <> rest
+
+# the shards of a run that have more paragraphs than the counts say, which
+# are those they had when it began
+def Read.grown(ss: List<&2, S.Shard>, counts: List<&2, Nat>) -> List<&2, Grown>:
+  match ss counts:
+    case Con{+sh, rest} Con{count, more}:
+      Read.grown.put(List.drop(&2, S.Shard.Label(), S.Shard.labels(sh), count), Read.n(sh), Read.grown(rest, more))
+    case _ _:
+      []
+
+# late when hit, else what follows
+def Read.late.if(
+  hit: Bool,
+  late: List<&2, S.Shard.Label()>,
+  next: Unit -> List<&2, S.Shard.Label()>
+) -> List<&2, S.Shard.Label()>:
+  match hit:
+    case True{}:
+      late
+    case False{}:
+      next(Unit{})
+
+# the paragraphs that came later into the shard numbered num, none when it
+# is not among those that grew
+def Read.late(+num: U32, grown: List<&2, Grown>) -> List<&2, S.Shard.Label()>:
+  match grown:
+    case Nil{}:
+      []
+    case Con{one, rest}:
+      match one:
+        case Grown{shard, late}:
+          Read.late.if(U32.is_eq(shard, num), late, _u => Read.late(num, rest))
+
+# the reads without the labels of what came into their shards after the run
+# began
+def Read.seen(rs: List<&2, Read>, +grown: List<&2, Grown>) -> List<&2, Read>:
+  match rs:
+    case Nil{}:
+      []
+    case Con{+rd, rest}:
+      Read.seen.one(rd, Read.late(Read.shard(rd), grown)) <> Read.seen(rest, grown)
 
 # rd when it is the one, else what later finds
 def Read.find.if(hit: Bool, rd: Read, later: Unit -> Maybe<&2, Read>) -> Maybe<&2, Read>:
@@ -601,6 +742,89 @@ def Read.first(told: List<&2, Maybe<&2, List<&2, Read>>>) -> Maybe<&2, List<&2, 
         case None{}:
           Read.first(rest)
 
+# --- a run no reader ranked (laws/UnrankedRunIsSaid.bend) ---
+
+# what a reader made of a run's notice: it ranked the run, and told what it
+# told of its reads and a note for whoever asked; or it ranks no run, and
+# reads each shard it is sent; or it could not, and why
+type Heard is Data:
+  Ranked{told: Maybe<&2, List<&2, Read>>, note: String}
+  Alone{}
+  Broke{why: String}
+
+# a string that is there, cut for a line, else ""
+def Read.note.cut(got: Maybe<&2, String>) -> String:
+  match got:
+    case None{}:
+      ""
+    case Some{text}:
+      Read.clip(text)
+
+# the note a parsed notice answer holds, or ""
+def Read.note.of(got: Maybe<&2, Value.Json>) -> String:
+  match got:
+    case None{}:
+      ""
+    case Some{js}:
+      Read.note.cut(Json.as_str(Json.get(js, "note")))
+
+# the note of a run's answer, note that of one instance and later that of
+# those after it: the one whose reads the run takes (`Read.first`)
+def Read.note.first(told: Maybe<&2, List<&2, Read>>, note: String, later: String) -> String:
+  match told:
+    case Some{_rs}:
+      note
+    case None{}:
+      later
+
+# what a notice answer that did not rank the run says, broke whether its
+# status is 500 or more
+def Read.heard.not(broke: Bool, status: U32, text: String) -> Heard:
+  match broke:
+    case True{}:
+      Broke{String.concat(["HTTP ", U32.show(status), ": ", Read.clip(text)])}
+    case False{}:
+      Alone{}
+
+# Read.heard once the answer is known to say ranked or not
+def Read.heard.if(ranked: Bool, +status: U32, +text: String, names: List<&2, Name>, inst: String) -> Heard:
+  match ranked:
+    case True{}:
+      Ranked{Read.told(status, text, names, inst), Read.note.of(Json.parse(text))}
+    case False{}:
+      Read.heard.not(U32.is_ge(status, 500), status, text)
+
+# what the answer to a run notice for the shards named, by its status and
+# body, says the reader at inst made of the run
+def Read.heard(+status: U32, +text: String, names: List<&2, Name>, inst: String) -> Heard:
+  Read.heard.if(Read.ranked(status, text), status, text, names, inst)
+
+# a reader that is up and could not rank a run it was told of, and why
+type Unread is Data:
+  Unread{url: String, why: String}
+
+# why a question was not answered: no reader is up, or the first that is
+# could not rank its run
+def Read.refusal(up: List<&2, Unread>) -> String:
+  match up:
+    case Nil{}:
+      "no reader instance is healthy"
+    case Con{one, _rest}:
+      match one:
+        case Unread{url, why}:
+          String.concat(["the record was not searched: the reader at ", url, " could not rank the run: ", why])
+
+# the line of a footer that says the readers named paragraphs and none is
+# printed, "" unless that is so
+def Read.unprinted(printed: List<&2, E.Ex>, named: List<&2, E.Ex>) -> String:
+  match printed named:
+    case Nil{} Con{_x, _rest}:
+      "nothing is printed, and the readers did name paragraphs: more than a question prints, none ranked before the rest"
+    case Nil{} Nil{}:
+      ""
+    case Con{_x, _rest} _:
+      ""
+
 # the body of POST <url>/v1/episteme/read: the question and a shard's own
 # name, for a reader that ranked the run
 def Read.named(nm: Name, question: String) -> Value.Json:
@@ -664,11 +888,20 @@ def Read.footer(+rs: List<&2, Read>, names: List<&2, Name>, unknown: U32, ms: Na
 
 # --- files and JSON ---
 
-# the line after the printed excerpts of a run that is not whole: where all
-# the readers named was written (dir, the run's directory, and name, its
-# name under runs/), and how a run file is shown
-def Read.more(dir: String, name: String) -> String:
-  String.concat(["\nThe readers named more than is printed above: the best ranked is printed, and all of it is in ",
+# where a run that is not whole says all the readers named was written, by
+# whether any of it is printed above
+def Read.more.head(printed: Bool) -> String:
+  match printed:
+    case True{}:
+      "\nThe readers named more than is printed above: the best ranked is printed, and all of it is in "
+    case False{}:
+      "\nNothing is printed above: the readers named more than a question prints and ranked none of it before the rest. All of it is in "
+
+# the line after the printed excerpts (any, whether there are some) of a run
+# that is not whole: where all the readers named was written (dir, the run's
+# directory, and name, its name under runs/), and how a run file is shown
+def Read.more(printed: Bool, dir: String, name: String) -> String:
+  String.concat([Read.more.head(printed),
     dir, "/ (one file per source, in time order; INDEX.md lists them). The next best are its page-2.md",
     " and on, best first; `episteme show runs/", name, "/<file>` prints one of its files"])
 

@@ -20,14 +20,17 @@
 # the batches above the mark one at a time, in log order, so one batch is in
 # memory and never the whole log: it reads the batch, splits it with
 # `Shard.parts`, and, for each source of its parts, reads the source's tail
-# and its `covered` batch (the empty shard 1 and 0 when there is none) and,
+# and its `covered` batch (the empty shard 1 and 0 when there is none),
+# writes its `sizes` when an ingest cut short left it behind the tail
+# (`Store.mend`) and,
 # when the batch is above `covered`, takes `ys = Shard.part(s, parts)`, which
 # is `Shard.only(s, batch)` (laws/SourceSplitIsOnePass.bend): when no record
 # of `ys` is a removal (`Live.marked`) it writes `Shard.extend(cap, tail, ys)`
 # with `Store.put_shards`; when one is, it reads every shard of `s`
 # (`Store.held`) and writes `Live.repack(cap, shards, ys)` in their place with
 # `Store.swap_shards`; either way with `covered` the batch. Then it writes
-# the mark, the batch's number, last, before it reads the next. Extending a
+# the mark, the batch's number, last, before it reads the next, and after
+# the last removes `repack/<chars>/`. Extending a
 # tail batch by batch gives the shards one extension of all of them gives
 # (laws/ExtendResumesPack.bend). A crash leaves each
 # source's tail and `covered` written together and the mark at or below every
@@ -35,13 +38,14 @@
 # twice. It runs when an ingest starts and in `Ingest.run` and
 # `Ingest.reshard`, so a crash between a batch and its shards, a crash between
 # a source's shards and the mark, or a size last used before other batches
-# were written is packed by the next ingest. Reads never sync:
-# `Store.ready(cap)`, run by `episteme sources`, `ask` and `eval` before they
-# read the shards, stops with exit 1 and `the <cap>-character shards hold log
-# batches up to <mark> of <top>; run episteme ingest` when the mark is below
-# the highest batch (a size with no directory has mark 0). A lost tail is not
+# were written is packed by the next ingest. Reads never sync, and go on
+# while the log is ahead of the shards: `episteme sources`, `ask` and `eval`
+# read what is packed and say how many batches are not
+# (`Packed.left`), and stop with exit 1 only when nothing is packed at the
+# shard size and the log has a batch (`Packed.ready`,
+# laws/QuestionsRunWhileIngestWrites.bend). A lost tail is not
 # repacked: packing on from an empty tail would drop the source's records and
-# write over its frozen shard 1, so sync and every read of the shards stop
+# write over its frozen shard 1, so sync stops
 # with `<dir> has no tail.json; run episteme ingest --reshard`.
 # `Ingest.run(conn, xs, c)` syncs (a no-op after the sync the ingest began
 # with), reports on stderr each record of `xs` that `Record.fits` rejects, and
@@ -91,6 +95,7 @@
 import Base
 import ./record.bend as R
 import ./shard.bend as S
+import ./packed.bend as K
 import ./store.bend as St
 import ./live.bend as L
 
@@ -183,14 +188,24 @@ def Ingest.upto(ss: List<&2, Split>, +src: String, +last: U32) -> U32:
           Ingest.upto(rest, src,
             Bool.pick(U32, Bool.not(List.is_empty(&2, R.Record, S.Shard.part(src, parts))), num, last))
 
-# extend src's tail with its records recs and write the shards, covering
-# batch last, the last batch holding one of them; none writes nothing
-def Ingest.put(+recs: List<&2, R.Record>, tail: S.Shard, +cap: U32, +src: String, last: U32) -> IO(Unit):
+# extend src's tail with its records recs and write the shards after the
+# set set, covering batch last, the last batch holding one of them; none
+# writes nothing
+def Ingest.put(
+  +recs: List<&2, R.Record>,
+  tail: S.Shard,
+  set: K.Held,
+  +cap: U32,
+  +src: String,
+  last: U32
+) -> IO(Unit):
   match recs:
     case Nil{}:
       IO.pure(Unit, Unit{})
     case Con{_rec, _rest}:
-      St.Store.put_shards(cap, src, S.Shard.extend(cap, tail, recs), last)
+      do IO<Unit>:
+        dir : String <- St.Store.src(cap, src)
+        St.Store.put_shards(dir, set, S.Shard.extend(cap, tail, recs), last)
 
 # src's shards packed again from shard 1 after records recs that hold a
 # removal (Live.repack over the shards src's directory holds, none when
@@ -207,6 +222,7 @@ def Ingest.put.if(
   marked: Bool,
   +recs: List<&2, R.Record>,
   tail: S.Shard,
+  set: K.Held,
   +cap: U32,
   +src: String,
   last: U32
@@ -215,16 +231,27 @@ def Ingest.put.if(
     case True{}:
       Ingest.repack(cap, src, recs, last)
     case False{}:
-      Ingest.put(recs, tail, cap, src, last)
+      Ingest.put(recs, tail, set, cap, src, last)
 
 # src's shards caught up from its tail: packing goes on with its records
 # of the batches above the last its tail covers, or starts again from
 # shard 1 when one of them is a removal
-def Ingest.source.at(found: St.Tail, +cap: U32, +src: String, +bs: List<&2, Split>) -> IO(Unit):
+def Ingest.source.at(found: St.Tail, set: K.Held, +cap: U32, +src: String, +bs: List<&2, Split>) -> IO(Unit):
   match found:
     case St.Tail{tail, +covered}:
       +recs = Ingest.mine(bs, covered, src)
-      Ingest.put.if(L.Live.marked(recs), recs, tail, cap, src, Ingest.upto(bs, src, covered))
+      Ingest.put.if(L.Live.marked(recs), recs, tail, set, cap, src, Ingest.upto(bs, src, covered))
+
+# the set of the shards a source has, its sizes file mended when an ingest
+# was cut short before it wrote that; the empty one when it has no shards
+def Ingest.set(got: Maybe<&2, St.Tail>, +cap: U32, +src: String) -> IO(K.Held):
+  match got:
+    case None{}:
+      IO.pure(K.Held, K.Packed.none())
+    case Some{t}:
+      do IO<K.Held>:
+        +dir : String <- St.Store.src(cap, src)
+        St.Store.mend(dir, t)
 
 # each source of srcs caught up with the split batches bs
 def Ingest.sources(srcs: List<&2, String>, +cap: U32, +bs: List<&2, Split>) -> IO(Unit):
@@ -233,8 +260,9 @@ def Ingest.sources(srcs: List<&2, String>, +cap: U32, +bs: List<&2, Split>) -> I
       IO.pure(Unit, Unit{})
     case Con{+src, rest}:
       do IO<Unit>:
-        got : Maybe<&2, St.Tail> <- St.Store.tail(cap, src)
-        Ingest.source.at(Ingest.start(got), cap, src, bs)
+        +got : Maybe<&2, St.Tail> <- St.Store.tail(cap, src)
+        set : K.Held <- Ingest.set(got, cap, src)
+        Ingest.source.at(Ingest.start(got), set, cap, src, bs)
         Ingest.sources(rest, cap, bs)
 
 # pack the batches bs, the log's batches above the mark, the last of them
@@ -248,54 +276,58 @@ def Ingest.pack(+cap: U32, bs: List<&2, St.Numbered>, +top: U32) -> IO(Unit):
     Ingest.sources(Ingest.keys(ss, []), cap, ss)
     St.Store.mark.put(cap, top)
 
-# pack the named log batches one at a time, in log order: each is read,
-# packed and the mark moved to it before the next is read, so one batch
-# at a time is in memory, never the log
-def Ingest.batches(names: List<&2, String>, +dir: String, +cap: U32) -> IO(Unit):
-  match names:
-    case Nil{}:
+# pack left log batches from the one numbered num on, one at a time, in log
+# order: each is read, packed and the mark moved to it before the next is
+# read, so one batch at a time is in memory, never the log
+def Ingest.batches(left: Nat, +num: U32, +cap: U32) -> IO(Unit):
+  match left:
+    case 0n:
       IO.pure(Unit, Unit{})
-    case Con{+name, rest}:
+    case 1n+rest:
       do IO<Unit>:
-        b : St.Batch <- St.Store.batch.file(dir ++ "/" ++ name)
-        +num : U32 = St.Store.num(name)
+        path : String <- St.Store.batch.path(num)
+        b : St.Batch <- St.Store.batch.file(path)
         Ingest.pack(cap, [St.Numbered{num, St.Store.batch.recs(b)}], num)
-        Ingest.batches(rest, dir, cap)
+        Ingest.batches(rest, U32.inc(num), cap)
 
-# the shards caught up with the batches above the mark, when there are any
-def Ingest.sync.if(behind: Bool, +cap: U32, +mark: U32, +top: U32) -> IO(Unit):
+# the shards caught up with the left batches above the mark, when there are
+# any; what an ingest cut short left of a swap is done with then, and goes
+def Ingest.sync.if(behind: Bool, +cap: U32, +mark: U32, +left: U32) -> IO(Unit):
   match behind:
     case False{}:
       IO.pure(Unit, Unit{})
     case True{}:
       do IO<Unit>:
-        +dir : String <- St.Store.path("log")
-        names : List<&2, String> <- St.Store.names(dir)
-        Ingest.batches(St.Store.after(names, mark), dir, cap)
+        Ingest.batches(U32.to_nat(left), U32.inc(mark), cap)
+        swaps : String <- St.Store.path("repack/" ++ U32.show(cap))
+        St.Store.remove(swaps)
         IO.print_err("episteme: packed log batches " ++ U32.show(U32.inc(mark))
-          ++ " to " ++ U32.show(top) ++ " into the " ++ U32.show(cap) ++ "-character shards")
+          ++ " to " ++ U32.show(U32.add(mark, left)) ++ " into the " ++ U32.show(cap) ++ "-character shards")
 
 # catch the shards of one size up with the log: each source's shards go on
 # from its tail with its records of every log batch above the mark, one
-# batch at a time
-def Ingest.sync(+cap: U32) -> IO(Unit):
-  do IO<Unit>:
-    +top : U32 <- St.Store.top()
+# batch at a time; answers the number of the log's last batch
+def Ingest.sync(+cap: U32) -> IO(U32):
+  do IO<U32>:
     +mark : U32 <- St.Store.mark(cap)
-    Ingest.sync.if(U32.is_lt(mark, top), cap, mark, top)
+    +left : U32 <- St.Store.left(mark)
+    Ingest.sync.if(U32.is_gt(left, 0), cap, mark, left)
+    return U32.add(mark, left)
 
 # catch the shards of the configured size up with the log
 def Ingest.caught() -> IO(Unit):
   do IO<Unit>:
     cfg : St.Config <- St.Store.config()
     +cap : U32 <- St.Store.cap(cfg)
-    Ingest.sync(cap)
+    _top : U32 <- Ingest.sync(cap)
+    return Unit{}
 
-# append the records as one batch with the connector's cursor, pack them
-# after their sources' tails and write the shards; none appends and
-# writes nothing
+# append the records as the batch numbered num with the connector's cursor,
+# pack them after their sources' tails and write the shards; none appends
+# and writes nothing
 def Ingest.write(
   +fresh: List<&2, R.Record>,
+  +num: U32,
   +cap: U32,
   +conn: String,
   cursor: String
@@ -305,9 +337,9 @@ def Ingest.write(
       IO.pure(U32, 0)
     case Con{_rec, _rest}:
       do IO<U32>:
-        +k : U32 <- St.Store.append(conn, cursor, fresh)
-        Ingest.pack(cap, [St.Numbered{k, fresh}], k)
-        St.Store.cache(conn, k)
+        St.Store.append(num, conn, cursor, fresh)
+        Ingest.pack(cap, [St.Numbered{num, fresh}], num)
+        St.Store.cache(conn, num)
         return U32.from_nat(List.length(&2, R.Record, fresh))
 
 # ingest a connector's records: the shards catch up with the log, then
@@ -318,9 +350,9 @@ def Ingest.run(+conn: String, +recs: List<&2, R.Record>, cursor: String) -> IO(U
   do IO<U32>:
     cfg : St.Config <- St.Store.config()
     +cap : U32 <- St.Store.cap(cfg)
-    Ingest.sync(cap)
+    top : U32 <- Ingest.sync(cap)
     Ingest.skipped(recs)
-    Ingest.write(R.Record.fitting(recs), cap, conn, cursor)
+    Ingest.write(R.Record.fitting(recs), U32.inc(top), cap, conn, cursor)
 
 # pack the whole log again, from shard 1 of each source, into the shards
 # of the configured size; other sizes are left alone. The mark goes first,
@@ -335,5 +367,5 @@ def Ingest.reshard() -> IO(U32):
     St.Store.remove(dir ++ "/covered.json")
     St.Store.remove(dir)
     St.Store.remove(swaps)
-    Ingest.sync(cap)
+    _top : U32 <- Ingest.sync(cap)
     St.Store.count(cap)

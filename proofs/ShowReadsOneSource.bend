@@ -83,8 +83,7 @@ def find_end(
   +i: String,
   +f: List<&2, R.Record>,
   +e: {L.Live.has(i, f) == h : Bool}
-) -> {L.Live.find(i, f) == Bool.pick(Maybe<&2, R.Record>, h, L.Live.find(i, f), None{})
-  : Maybe<&2, R.Record>}:
+) -> {L.Live.find(i, f) == Bool.pick(Maybe<&2, R.Record>, h, L.Live.find(i, f), None{}) : Maybe<&2, R.Record>}:
   match h:
     case True{}:
       {==}
@@ -213,8 +212,7 @@ def after_step(
   en: {fn == Bool.pick(Maybe<&2, R.Record>, hb, fb, fm) : Maybe<&2, R.Record>},
   eh: {ha == Bool.or(hb, hf) : Bool},
   ef: {fa == Bool.pick(Maybe<&2, R.Record>, hf, ff, fb) : Maybe<&2, R.Record>}
-) -> {Bool.pick(Maybe<&2, R.Record>, hf, ff, fn) == Bool.pick(Maybe<&2, R.Record>, ha, fa, fm)
-  : Maybe<&2, R.Record>}:
+) -> {Bool.pick(Maybe<&2, R.Record>, hf, ff, fn) == Bool.pick(Maybe<&2, R.Record>, ha, fa, fm) : Maybe<&2, R.Record>}:
   %Equal.sym(Maybe<&2, R.Record>, fn, Bool.pick(Maybe<&2, R.Record>, hb, fb, fm), en)
     : {Bool.pick(Maybe<&2, R.Record>, hf, ff, _) == Bool.pick(Maybe<&2, R.Record>, ha, fa, fm)
       : Maybe<&2, R.Record>}
@@ -316,3 +314,31 @@ def Laws.show_shards(cap, id, bs, hc, hf):
       Equal.sym(Maybe<&2, R.Record>, L.Live.find(id, D1.flat(bs)),
         Bool.pick(Maybe<&2, R.Record>, L.Live.has(id, D1.flat(bs)), L.Live.find(id, D1.flat(bs)), None{}),
         find_end(L.Live.has(id, D1.flat(bs)), id, D1.flat(bs), {==}))))
+
+# the record of the shards or of what waits, once the shards' is the one of
+# the log before it
+def latest_by(
+  has: Bool,
+  +id: String,
+  +waiting: List<&2, R.Record>,
+  +held: List<&2, R.Record>,
+  +logged: List<&2, R.Record>,
+  e: {L.Live.pick(id, held) == L.Live.find(id, logged) : Maybe<&2, R.Record>}
+) -> {L.Live.latest.if(has, id, waiting, held)
+    == Bool.pick(Maybe<&2, R.Record>, has, L.Live.find(id, waiting), L.Live.find(id, logged)) : Maybe<&2, R.Record>}:
+  match has:
+    case True{}:
+      {==}
+    case False{}:
+      e
+
+# laws/ShowReadsOneSource.bend: what the batches not packed yet say of an id is the last word on it
+def Laws.show_waiting(cap, id, bs, waiting, hc, hf):
+  Equal.trans(Maybe<&2, R.Record>, L.Live.latest(id, waiting, L.Live.held(S.Shard.pack(cap, 1, D1.after(bs, [])))),
+    Bool.pick(Maybe<&2, R.Record>, L.Live.has(id, waiting), L.Live.find(id, waiting), L.Live.find(id, D1.flat(bs))),
+    L.Live.find(id, List.append(&2, R.Record, D1.flat(bs), waiting)),
+    latest_by(L.Live.has(id, waiting), id, waiting, L.Live.held(S.Shard.pack(cap, 1, D1.after(bs, []))), D1.flat(bs),
+      Laws.show_shards(cap, id, bs, hc, hf)),
+    Equal.sym(Maybe<&2, R.Record>, L.Live.find(id, List.append(&2, R.Record, D1.flat(bs), waiting)),
+      Bool.pick(Maybe<&2, R.Record>, L.Live.has(id, waiting), L.Live.find(id, waiting), L.Live.find(id, D1.flat(bs))),
+      find_app(id, D1.flat(bs), waiting)))

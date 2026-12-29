@@ -4,14 +4,20 @@ by name, p2 of shard n ranked 2n - 1 and p1 ranked 2n. With "tell" it tells
 those reads in its answer to the notice instead, one for each shard the
 notice names, and answers a read with 500; a notice that says a depth is
 told only the labels ranked within it (the fixture counts a depth in
-paragraphs). GET /asked says how many reads it was asked for and the depth
-the last notice said. usage: ranker.py <port> [tell]"""
+paragraphs). With "break" it answers every notice with 500, with "once" the
+first one, and from then on tells the reads, with a note; with "alone" it
+knows of no notice (404) and names p1 and p2 of a shard it is sent, without
+ranks. GET /asked says how many reads it was asked for, how many notices it
+had and the depth the last one said.
+usage: ranker.py <port> [tell | break | once | alone]"""
 import json, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
-TELL = sys.argv[2:] == ["tell"]
+HOW = sys.argv[2] if len(sys.argv) > 2 else "rank"
+TELL = HOW in ("tell", "once")
 ASKED = [0]  # how many reads were asked for
+NOTICES = [0]  # how many notices came
 DEPTH = [None]  # the depth the last notice said
 
 
@@ -34,16 +40,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/asked":
-            return self.send(200, {"reads": ASKED[0], "depth": DEPTH[0]})
+            return self.send(200, {"reads": ASKED[0], "notices": NOTICES[0], "depth": DEPTH[0]})
         self.send(200 if self.path == "/health" else 404, {"status": "ok"})
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-        if self.path == "/v1/episteme/run":
+        if self.path == "/v1/episteme/run" and HOW != "alone":
             DEPTH[0] = req.get("depth")
+            NOTICES[0] += 1
+            if HOW == "break" or HOW == "once" and NOTICES[0] == 1:
+                return self.send(500, {"error": "no room"})
             if TELL:
-                return self.send(200, {"ranked": True, "reads": [json.dumps(answer(int(sh["n"]), DEPTH[0])) for sh in req["shards"]]})
+                note = {"note": "one shard by its words"} if HOW == "once" else {}
+                return self.send(200, {"ranked": True, "reads": [json.dumps(answer(int(sh["n"]), DEPTH[0])) for sh in req["shards"]], **note})
             return self.send(200, {"ranked": True})
+        if self.path == "/v1/chat/completions" and HOW == "alone":
+            ASKED[0] += 1
+            return self.send(200, {"choices": [{"message": {"role": "assistant", "content": json.dumps({"ids": ["p1", "p2"]})}}]})
         if self.path != "/v1/episteme/read":
             return self.send(404, {"error": "not found"})
         ASKED[0] += 1
