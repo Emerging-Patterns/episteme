@@ -99,8 +99,7 @@ def split_whole(
   rec: R.Record,
   +cap: Nat,
   nb: {Nat.is_le(Laws.rsize(rec), cap) == False{} : Bool}
-) -> M1.StepAll(g => okg(cap, g),
-  S.Shard.split(S.Shard.paras(rec), cap, rec, R.Record.size(rec))):
+) -> M1.StepAll(g => okg(cap, g), S.Shard.split(S.Shard.paras(rec), cap, rec, R.Record.size(rec))):
   match rec:
     case R.Record{+id, +ts, +source, +author, +thread, +parent, paras, +ptr}:
       match paras:
@@ -142,8 +141,7 @@ def step_whole.if(
   +size: Nat,
   +rec: R.Record,
   hcur: M1.All(S.Item, it => okit(cap, it), cur)
-) -> M1.StepAll(g => okg(cap, g),
-  S.Shard.step.if(fits, cap, cur, size, rec, R.Record.size(rec))):
+) -> M1.StepAll(g => okg(cap, g), S.Shard.step.if(fits, cap, cur, size, rec, R.Record.size(rec))):
   match fits:
     case True{}:
       (Unit{}, M1.all_app(S.Item, it => okit(cap, it), cur, [S.Shard.whole(rec)], hcur,

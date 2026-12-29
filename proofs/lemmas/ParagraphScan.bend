@@ -519,8 +519,7 @@ def lt_gen(
   +l: Nat,
   +r: Nat,
   +m: Nat
-) -> {Nat.is_lt(Nat.add(p, Nat.add(l, r)), Nat.add(p, Nat.add(l, Nat.add(r, 1n+m))))
-  == True{} : Bool}:
+) -> {Nat.is_lt(Nat.add(p, Nat.add(l, r)), Nat.add(p, Nat.add(l, Nat.add(r, 1n+m)))) == True{} : Bool}:
   %Equal.trans(Nat, Nat.add(Nat.add(p, Nat.add(l, r)), 1n+m),
       Nat.add(p, Nat.add(Nat.add(l, r), 1n+m)),
       Nat.add(p, Nat.add(l, Nat.add(r, 1n+m))),
@@ -810,8 +809,7 @@ def lt_feed0(
   ela: {String.length(A) == llen : Nat},
   elb: {String.length(B) == plen : Nat},
   erm: {Nat.add(plen, Nat.add(llen, 0n)) == cap : Nat}
-) -> {Nat.is_lt(cap, Nat.add(String.length(B), 1n+String.length(D1.line(x))))
-  == True{} : Bool}:
+) -> {Nat.is_lt(cap, Nat.add(String.length(B), 1n+String.length(D1.line(x)))) == True{} : Bool}:
   %Equal.sym(String, D1.line(x), A, eline)
     : {Nat.is_lt(cap, Nat.add(String.length(B), 1n+String.length(_))) == True{} : Bool}
   %Equal.sym(Nat, String.length(A), llen, ela)
@@ -924,8 +922,7 @@ def join_ext2(
   eb: {psuf == B ++ String.drop(T, Nat.add(plen, kp)) : String},
   edm: {String.drop(T, Nat.add(plen, kp)) == SCon{h, x} : String},
   xeq: {x == A ++ rest : String}
-) -> outs(T, cap, E, Nil{}, m => bclosed(T, cap, m,
-  P.Open{psuf, pstart, off, Nat.add(llen, 1n+plen), r}, k, rest)):
+) -> outs(T, cap, E, Nil{}, m => bclosed(T, cap, m, P.Open{psuf, pstart, off, Nat.add(llen, 1n+plen), r}, k, rest)):
   (Unit{}, (E, (gap_nil(T, E),
     (kp, (B ++ SCon{h, A}, (es, (edp,
       (Equal.trans(U32, off, U32.from_nat(k),
@@ -974,8 +971,7 @@ def join_ext(
   +enh: {D1.nl(h) == True{} : Bool},
   +enl: {D1.nonl(A) == True{} : Bool},
   eim: {D1.blank(A) == False{} : Bool}
-) -> outs(T, cap, E, Nil{}, m => bclosed(T, cap, m,
-  P.Open{psuf, pstart, off, Nat.add(llen, 1n+plen), r}, k, rest)):
+) -> outs(T, cap, E, Nil{}, m => bclosed(T, cap, m, P.Open{psuf, pstart, off, Nat.add(llen, 1n+plen), r}, k, rest)):
   match g:
     case (gE, (nb1, nb2)):
       join_ext2(T, cap, E, rest, off, psuf, pstart, plen, llen, r, k, kp, B, h, A, eo, ed,
@@ -1333,8 +1329,7 @@ def lt_cut(
   elb: {String.length(B) == plen : Nat},
   erm: {Nat.add(plen, Nat.add(llen, r)) == cap : Nat},
   em: {Nat.add(r, 1n+m) == 1n+1n+String.length(D1.line(t)) : Nat}
-) -> {Nat.is_lt(cap, Nat.add(String.length(B), 1n+String.length(D1.line(x))))
-  == True{} : Bool}:
+) -> {Nat.is_lt(cap, Nat.add(String.length(B), 1n+String.length(D1.line(x)))) == True{} : Bool}:
   %Equal.sym(String, x, A ++ SCon{c, t}, xeq)
     : {Nat.is_lt(cap, Nat.add(String.length(B), 1n+String.length(D1.line(_))))
       == True{} : Bool}
@@ -1452,8 +1447,7 @@ def cut_ok(
   a: M3.all(T, cap, out),
   tl: M2.tile(T, E, out, E2),
   r: Pair(M3.all(T, cap, em), M2.tile(T, E2, em, k))
-) -> stepgood(T, cap, E, t, P.Para.grow.cut(cap, off, c, t,
-  List.append(&2, P.Para, out, em))):
+) -> stepgood(T, cap, E, t, P.Para.grow.cut(cap, off, c, t, List.append(&2, P.Para, out, em))):
   match cap:
     case 0n:
       Empty.absurd(stepgood(T, 0n, E, t, P.Para.grow.cut(0n, off, c, t,
@@ -1724,8 +1718,7 @@ def fin_blk(
   -k: Nat,
   +ekN: {k == String.length(T) : Nat},
   bc: bclosed(T, cap, E2, b, k, SNil{})
-) -> Pair(M3.all(T, cap, P.Para.flush(b, Nil{})),
-  M2.tile(T, E2, P.Para.flush(b, Nil{}), String.length(T))):
+) -> Pair(M3.all(T, cap, P.Para.flush(b, Nil{})), M2.tile(T, E2, P.Para.flush(b, Nil{}), String.length(T))):
   match b:
     case P.Shut{}:
       (Unit{}, (%ekN : M1.gap(T, E2, _); bc))
@@ -1779,8 +1772,7 @@ def go_ok(
   +E: Nat,
   +st: P.Scan,
   inv0: M2.inv(T, cap, E, rest, st)
-) -> Pair(M3.all(T, cap, P.Para.go(rest, cap, st)),
-  M2.tile(T, E, P.Para.go(rest, cap, st), String.length(T))):
+) -> Pair(M3.all(T, cap, P.Para.go(rest, cap, st)), M2.tile(T, E, P.Para.go(rest, cap, st), String.length(T))):
   match rest:
     case SNil{}:
       match st:
@@ -1813,8 +1805,7 @@ def num_ok(
   -cap: Nat,
   +xs: List<&2, P.Para>,
   r: Pair(M3.all(T, cap, xs), M2.tile(T, 0n, xs, String.length(T)))
-) -> Pair(M3.all(T, cap, P.Para.number(xs, 1)),
-  M2.tile(T, 0n, P.Para.number(xs, 1), String.length(T))):
+) -> Pair(M3.all(T, cap, P.Para.number(xs, 1)), M2.tile(T, 0n, P.Para.number(xs, 1), String.length(T))):
   match r:
     case (a, t):
       (all_number(T, cap, xs, 1, a), tile_number(xs, T, 0n, String.length(T), 1, t))

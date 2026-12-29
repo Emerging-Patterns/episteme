@@ -115,8 +115,7 @@ def emit_cov(
   t: S.Step,
   -y: List<&2, S.Shard.Line()>,
   h: covstep(t, y)
-) -> covstep(S.Shard.emit(o, t),
-  List.append(&2, S.Shard.Line(), D1.items.cover(M1.open.items(o)), y)):
+) -> covstep(S.Shard.emit(o, t), List.append(&2, S.Shard.Line(), D1.items.cover(M1.open.items(o)), y)):
   match t:
     case S.Step{+out, +next}:
       Equal.trans(List<&2, S.Shard.Line()>,

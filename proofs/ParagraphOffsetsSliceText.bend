@@ -43,8 +43,7 @@ def offsets_of_good(
   fits: M1.rt(String.length(T)),
   p: P.Para,
   g: M2.good(T, cap, p)
-) -> {D1.slice(T, U32.to_nat(D1.para.start(p)), U32.to_nat(D1.para.end(p)))
-  == D1.para.text(p) : String}:
+) -> {D1.slice(T, U32.to_nat(D1.para.start(p)), U32.to_nat(D1.para.end(p))) == D1.para.text(p) : String}:
   match p:
     case P.Para{_n, s, e, t}:
       match g:
