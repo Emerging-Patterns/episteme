@@ -28,7 +28,8 @@
 # the shards and the notes caught up with the log before a run
 # (`Ingest.caught`), and the store's lock is held until it ends. The batches a
 # run writes itself are not looked at: each is of one source, and no source
-# comes twice.
+# comes twice. Their notes are written once, after the last source
+# (`Ingest.caught` again); the next run writes those of a run cut off before.
 #
 # Why it is trusted: It reads a file, the notes, the log and the shards, which
 # no law reaches; what a run appends is laws/RecordsInputChanges.bend, by the
@@ -160,3 +161,4 @@ def Records.run(+arg: String, +complete: Bool) -> IO(Unit):
     +cap : U32 <- St.Store.cap(cfg)
     known : Maybe<&2, Ids.Known> <- Records.known(complete, recs)
     Records.sources(I.Intake.sources(recs, []), known, cap, complete, recs)
+    In.Ingest.caught(False{})
