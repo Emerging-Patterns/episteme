@@ -759,11 +759,17 @@ def Read.first(told: List<&2, Maybe<&2, List<&2, Read>>>) -> Maybe<&2, List<&2, 
 
 # --- a run no reader ranked (laws/UnrankedRunIsSaid.bend) ---
 
+# what a reader that ranked a run says beside its reads: a note for whoever
+# asked, or "", and for the telemetry what it had to do for the shards,
+# `states`, any JSON its answer holds under that name
+type Aside is Data:
+  Aside{note: String, states: Maybe<&2, Value.Json>}
+
 # what a reader made of a run's notice: it ranked the run, and told what it
-# told of its reads and a note for whoever asked; or it ranks no run, and
+# told of its reads and what it said beside them; or it ranks no run, and
 # reads each shard it is sent; or it could not, and why
 type Heard is Data:
-  Ranked{told: Maybe<&2, List<&2, Read>>, note: String}
+  Ranked{told: Maybe<&2, List<&2, Read>>, aside: Aside}
   Alone{}
   Broke{why: String}
 
@@ -775,20 +781,28 @@ def Read.note.cut(got: Maybe<&2, String>) -> String:
     case Some{text}:
       Read.clip(text)
 
-# the note a parsed notice answer holds, or ""
-def Read.note.of(got: Maybe<&2, Value.Json>) -> String:
+# a reader that said nothing beside its reads
+def Read.aside.none() -> Aside:
+  Aside{"", None{}}
+
+# the value a parsed answer holds under key, or None
+def Read.held(+js: Value.Json, +key: String) -> Maybe<&2, Value.Json>:
+  Bool.pick(Maybe<&2, Value.Json>, Json.has(js, key), Some{Json.get(js, key)}, None{})
+
+# what a parsed notice answer says beside the reads
+def Read.aside.of(got: Maybe<&2, Value.Json>) -> Aside:
   match got:
     case None{}:
-      ""
-    case Some{js}:
-      Read.note.cut(Json.as_str(Json.get(js, "note")))
+      Read.aside.none()
+    case Some{+js}:
+      Aside{Read.note.cut(Json.as_str(Json.get(js, "note"))), Read.held(js, "states")}
 
-# the note of a run's answer, note that of one instance and later that of
-# those after it: the one whose reads the run takes (`Read.first`)
-def Read.note.first(told: Maybe<&2, List<&2, Read>>, note: String, later: String) -> String:
+# what is said beside a run's reads, aside by one instance and later by
+# those after it: by the one whose reads the run takes (`Read.first`)
+def Read.aside.first(told: Maybe<&2, List<&2, Read>>, aside: Aside, later: Aside) -> Aside:
   match told:
     case Some{_rs}:
-      note
+      aside
     case None{}:
       later
 
@@ -805,7 +819,7 @@ def Read.heard.not(broke: Bool, status: U32, text: String) -> Heard:
 def Read.heard.if(ranked: Bool, +status: U32, +text: String, names: List<&2, Name>, inst: String) -> Heard:
   match ranked:
     case True{}:
-      Ranked{Read.told(status, text, names, inst), Read.note.of(Json.parse(text))}
+      Ranked{Read.told(status, text, names, inst), Read.aside.of(Json.parse(text))}
     case False{}:
       Read.heard.not(U32.is_ge(status, 500), status, text)
 

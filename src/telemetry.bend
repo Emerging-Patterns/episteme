@@ -224,30 +224,59 @@ def Tele.chars(ss: List<&2, S.Shard>) -> Nat:
 
 # a question as its telemetry line names it: when it was asked and by
 # which command (via), the question, its filter, since and the authors it
-# names, its milliseconds, its exit code and refusal ("" when it ran)
+# names, its milliseconds, its exit code and refusal ("" when it ran), and
+# what its reader said it had to do for the shards (states), if it said it
 type Asked is Data:
   Asked{ts: String, via: String, question: String, filter: List<&2, F.Sel>,
     since: Maybe<&2, String>, who: List<&2, String>, ms: Nat, code: U32,
-    why: String}
+    why: String, states: Maybe<&2, Value.Json>}
+
+# what a reader said it had to do for the shards, as it said it; no field
+# when it said nothing
+def Tele.states(states: Maybe<&2, Value.Json>) -> List<&1, String & Value.Json>:
+  match states:
+    case None{}:
+      []
+    case Some{js}:
+      [("states", js)]
 
 # the opening fields of a question's telemetry line, from the question
 def Tele.asked(q: Asked) -> List<&1, String & Value.Json>:
   match q:
-    case Asked{ts, via, question, filter, since, who, ms, code, why}:
-      [("ts", Json.str(ts)), ("via", Json.str(via)),
+    case Asked{ts, via, question, filter, since, who, ms, code, why, states}:
+      List.append(&1, String & Value.Json, [("ts", Json.str(ts)), ("via", Json.str(via)),
         ("question", Json.str(question)), ("filter", Json.arr(Tele.sels(filter))),
         ("since", Tele.since(since)), ("authors", Json.arr(Tele.who(who))),
         ("ms", Tele.nat(ms)), ("code", Tele.u32(code)),
-        ("refused", Json.str(why))]
+        ("refused", Json.str(why))], Tele.states(states))
 
-# a question's telemetry line: the question (q, Tele.asked), the size of
-# every source the filter hits (all, before the since, beside their
-# paragraph counts ap), each shard the run read (hits, numbered for the
-# run, beside their paragraph counts hp and names, with reads rs), and the
-# run's totals: code points in, excerpts and code points out, then what it
-# returned: each excerpt's record id, author and paragraph numbers. The
-# counts are given, not counted, so a shard the question did not load is
-# listed with the count its source's size index holds
+# the fields of a question's telemetry line, in order: the question (q,
+# Tele.asked), the size of every source the filter hits (all, before the
+# since, beside their paragraph counts ap), each shard the run read (hits,
+# numbered for the run, beside their paragraph counts hp and names, with
+# reads rs), and the run's totals: code points in, excerpts and code points
+# out, then what it returned: each excerpt's record id, author and paragraph
+# numbers. The counts are given, not counted, so a shard the question did
+# not load is listed with the count its source's size index holds
+def Tele.fields(
+  q: Asked,
+  all: List<&2, S.Shard>,
+  ap: List<&2, Nat>,
+  +hits: List<&2, S.Shard>,
+  hp: List<&2, Nat>,
+  names: List<&2, Rd.Name>,
+  +rs: List<&2, Rd.Read>,
+  +xs: List<&2, E.Ex>
+) -> List<&1, String & Value.Json>:
+  List.append(&1, String & Value.Json, Tele.asked(q), [
+    ("sources", Json.arr(Tele.size.all(Tele.sizes(all, ap)))),
+    ("shards", Json.arr(Tele.shards(hits, hp, names, rs))),
+    ("in_chars", Tele.nat(Tele.chars(hits))),
+    ("excerpts", Tele.nat(List.length(&2, E.Ex, xs))),
+    ("out_chars", Tele.nat(Sc.Score.chars(xs))),
+    ("returned", Json.arr(Tele.exs(xs)))])
+
+# a question's telemetry line: its fields (Tele.fields) as a JSON object
 def Tele.line.with(
   q: Asked,
   all: List<&2, S.Shard>,
@@ -258,13 +287,7 @@ def Tele.line.with(
   +rs: List<&2, Rd.Read>,
   +xs: List<&2, E.Ex>
 ) -> String:
-  Json.print(Json.obj(List.append(&1, String & Value.Json, Tele.asked(q), [
-    ("sources", Json.arr(Tele.size.all(Tele.sizes(all, ap)))),
-    ("shards", Json.arr(Tele.shards(hits, hp, names, rs))),
-    ("in_chars", Tele.nat(Tele.chars(hits))),
-    ("excerpts", Tele.nat(List.length(&2, E.Ex, xs))),
-    ("out_chars", Tele.nat(Sc.Score.chars(xs))),
-    ("returned", Json.arr(Tele.exs(xs)))])))
+  Json.print(Json.obj(Tele.fields(q, all, ap, hits, hp, names, rs, xs)))
 
 # Tele.line.with, each shard's paragraphs counted from the shard
 def Tele.line(

@@ -11,10 +11,12 @@
 # became of the notice is told apart, `Read.heard(status, text, names,
 # inst)`:
 #
-# - `Ranked{told, note}` when the answer says the run was ranked
-#   (`Read.ranked`): with the reads it tells (`Read.told`), and the note it
-#   holds, `"note"`, a string the reader has for whoever asked, cut as a
-#   failed read's reason is, "" when there is none;
+# - `Ranked{told, aside}` when the answer says the run was ranked
+#   (`Read.ranked`): with the reads it tells (`Read.told`), and what it says
+#   beside them: the note it holds, `"note"`, a string the reader has for
+#   whoever asked, cut as a failed read's reason is, "" when there is none;
+#   and `"states"`, whatever JSON it holds there, none when it holds none,
+#   which is for the telemetry (laws/TelemetryLineOfARun.bend);
 # - `Broke{why}` when its status is 500 or more: the reader knows of runs
 #   and could not rank this one. The reason is the status and the text, cut
 #   the same way;
@@ -32,9 +34,9 @@
 # no run, and more than the budget holds), the line that names the run files
 # opens with that, `Read.more.head`, and so does a line of the footer,
 # `Read.unprinted`, which `--json` writes to stderr. The reader's note is a
-# line of the footer too: of several readers, that of the one whose reads the
-# run takes, `Read.first`, for what another had no room for is not missing
-# in them (`Read.note.first`).
+# line of the footer too. Of several readers, what is taken is what the one
+# said whose reads the run takes, `Read.first`, for what another had no room
+# for is not missing in them (`Read.aside.first`).
 #
 # Not proved here: that `ask` leaves a broken instance out, asks once more,
 # and prints these lines is src/ask.bend's sequencing (trusted there);
@@ -54,13 +56,21 @@ def cut_or_none(got: Maybe<&2, String>) -> String:
     case None{}:
       ""
 
-# the note of a parsed notice answer, or ""
-def note(got: Maybe<&2, Value.Json>) -> String:
+# the value an answer holds under key, null among them, or None
+def held(has: Bool, js: Value.Json) -> Maybe<&2, Value.Json>:
+  match has:
+    case True{}:
+      Some{js}
+    case False{}:
+      None{}
+
+# what a parsed notice answer says beside the reads
+def aside(got: Maybe<&2, Value.Json>) -> Rd.Aside:
   match got:
-    case Some{js}:
-      cut_or_none(Json.as_str(Json.get(js, "note")))
+    case Some{+js}:
+      Rd.Aside{cut_or_none(Json.as_str(Json.get(js, "note"))), held(Json.has(js, "states"), Json.get(js, "states"))}
     case None{}:
-      ""
+      Rd.Aside{"", None{}}
 
 # what a reader made of a run whose notice it answered with this status and
 # text, by whether the text says ranked and whether the status is an error
@@ -75,7 +85,7 @@ def heard_by(
 ) -> Rd.Heard:
   match ranked broke:
     case True{} _:
-      Rd.Ranked{Rd.Read.told(status, text, names, inst), note(Json.parse(text))}
+      Rd.Ranked{Rd.Read.told(status, text, names, inst), aside(Json.parse(text))}
     case False{} True{}:
       Rd.Broke{String.concat(["HTTP ", U32.show(status), ": ", Rd.Read.clip(text)])}
     case False{} False{}:
@@ -115,7 +125,22 @@ law missing_example:
 law note_example:
   for inst: String
   {Rd.Read.heard(200, "{\"ranked\": true, \"note\": \"3 by words\"}", [], inst)
-    == Rd.Ranked{None{}, "3 by words"} : Rd.Heard}
+    == Rd.Ranked{None{}, Rd.Aside{"3 by words", None{}}} : Rd.Heard}
+
+# what was heard of a run's states, as the telemetry prints it, "" when
+# nothing was
+def states(heard: Rd.Heard) -> String:
+  match heard:
+    case Rd.Ranked{_told, Rd.Aside{_note, Some{js}}}:
+      Json.print(js)
+    case _:
+      ""
+
+# LAW: and so is what it had to do for the shards
+law states_example:
+  for inst: String
+  {states(Rd.Read.heard(200, "{\"ranked\": true, \"states\": {\"gpu\": 12, \"disk\": 3}}", [], inst))
+    == "{\"gpu\":12,\"disk\":3}" : String}
 
 # why a question is refused, by the readers that are up and could not rank
 # its run: the first one's url and reason, or that no reader is up
@@ -134,23 +159,23 @@ law refusal_names_reader:
   for up: List<&2, Rd.Unread>
   {Rd.Read.refusal(up) == refused(up) : String}
 
-# LAW: of several readers, the note is that of the first that told its reads,
-# which are the reads the run takes
-law note_of_the_reads_taken:
+# LAW: of several readers, what is said is said by the first that told its
+# reads, which are the reads the run takes
+law aside_of_the_reads_taken:
   for +rs: List<&2, Rd.Read>
   for rest: List<&2, Maybe<&2, List<&2, Rd.Read>>>
-  for note: String
-  for later: String
+  for aside: Rd.Aside
+  for later: Rd.Aside
   Pair({Rd.Read.first(Some{rs} <> rest) == Some{rs} : Maybe<&2, List<&2, Rd.Read>>},
-    {Rd.Read.note.first(Some{rs}, note, later) == note : String})
+    {Rd.Read.aside.first(Some{rs}, aside, later) == aside : Rd.Aside})
 
 # LAW: and one that told none leaves both to those after it
-law note_of_none_told:
+law aside_of_none_told:
   for +rest: List<&2, Maybe<&2, List<&2, Rd.Read>>>
-  for note: String
-  for later: String
+  for aside: Rd.Aside
+  for later: Rd.Aside
   Pair({Rd.Read.first(None{} <> rest) == Rd.Read.first(rest) : Maybe<&2, List<&2, Rd.Read>>},
-    {Rd.Read.note.first(None{}, note, later) == later : String})
+    {Rd.Read.aside.first(None{}, aside, later) == later : Rd.Aside})
 
 # LAW: the footer says that nothing is printed exactly when nothing is and
 # the readers named something
