@@ -90,7 +90,8 @@ or another version of this code is left unread.
 
 The same file says which shards were asked about last, whatever made it.
 A reader that starts reads their states back from disk into RAM, the last
-asked first, until RAM_GB is full (WARM 0 reads none back): a first
+asked first, until RAM_GB is full (WARM 0 reads none back), and before them
+the texts of the SHARDS_MAX shards asked last, seconds in all: a first
 question over a large source is nothing but the reading of its states
 (a quarter of a second each from a hard disk, two minutes for 448), and
 after a restart every question would be a first one. It reads one state at
@@ -730,21 +731,26 @@ def keep(path):
     lengths, then the scores end to end as floats. An empty SCORES does not
     overwrite a file that still names the shards asked about last: rewarm
     and lately read those keys even when made_by has changed (a new F2_TAIL
-    drops the scores themselves, not the shard list). Beside them the shards
-    the file before named and ours does not (lately), as many as SCORES
-    holds scores at most: a list of their own, since a key among the scores
-    is a score to recall"""
+    drops the scores themselves, not the shard list). Beside them the last
+    store.KEPT shards the file before named and ours does not, asked before
+    all of ours: a list of their own, since a key among the scores is a
+    score to recall. And the files of the shards the store read last, for
+    the next start to read (rewarm_texts), those of the file before ours
+    first"""
     with KEEPING:
         with META:
-            items, CHANGED[0] = list(SCORES.items()), False
+            items, CHANGED[0], files = list(SCORES.items()), False, list(STORE.kept)
         if not items:
             return
+        prior, before = lately(path)
         have = {k[0] for k, _ in items}
-        shards = [k for k in lately(path) if k not in have][:SCORES_MAX][::-1]
+        shards = [k for k in prior if k not in have][:store.KEPT][::-1]
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         keys = [k for k, _ in items]
         lens = [len(v) for _, v in items]
-        said = json.dumps({"by": made_by(), "keys": keys, "lens": lens, "shards": shards}).encode()
+        now = set(files)
+        files = ([f for f in reversed(before) if f not in now] + files)[-store.KEPT:]
+        said = json.dumps({"by": made_by(), "keys": keys, "lens": lens, "shards": shards, "files": files}).encode()
         body = b"".join(v.tobytes() for _, v in items)
         write(KEPT + struct.pack("<Q", len(said)) + said + body, path)
 
@@ -781,18 +787,45 @@ def recall(path):
 
 
 def lately(path):
-    """the keys of the shards the scores kept at path are of, the last
-    asked first, each once; none when the file is missing or unreadable.
-    Unlike recall it takes a file made by any model, nulls or code: a
-    shard's key is its text's"""
+    """the keys of the shards the scores kept at path are of, and the files
+    of the shards read last, both the last asked first and each once; none
+    when the file is missing or unreadable. Unlike recall it takes a file
+    made by any model, nulls or code: a shard's key is its text's"""
     if not kept(path):
-        return []
+        return [], []
     try:
         said = kept_scores(path)[0]
         shards = said.get("shards", []) + [k[0] for k in said["keys"]]
+        return list(dict.fromkeys(reversed(shards))), said.get("files", [])[::-1]
     except Exception:
-        return []
-    return list(dict.fromkeys(reversed(shards)))
+        return [], []
+
+
+def rewarm_texts(files):
+    """the shards in files, the last asked first, read into the store with
+    what a first question works out of each: from a hard disk that is a few
+    milliseconds a shard, most of a question over many whose states are in
+    RAM. While a run is being scored it waits, as rewarm does. Answers how
+    many it read"""
+    n = 0
+    for some in itertools.batched(files, 256):
+        while BUSY[0] > 0:
+            time.sleep(0.05)
+        STORE.ahead([(f,) for f in some])
+        for f in some:
+            with META:
+                if f in STORE.kept or len(STORE.kept) >= store.KEPT:
+                    continue
+                try:
+                    sh = STORE.at(f)
+                except Exception:  # a file that is no shard is a question's to complain of
+                    continue
+                if sh is None:
+                    continue
+                STORE.kept.move_to_end(f, last=False)  # asked before all that are there
+            key_of(sh), counts_of(sh)
+            n += 1
+    return n
 
 
 def rewarm(keys):
@@ -826,7 +859,12 @@ def rewarm(keys):
 
 def rewarming(path):
     t0 = time.time()
-    n, size = rewarm(lately(path))
+    keys, files = lately(path)
+    n = rewarm_texts(files)
+    if n:
+        print("read back %d texts in %.1f s" % (n, time.time() - t0), flush=True)
+    t0 = time.time()
+    n, size = rewarm(keys)
     if n:
         print("read back %d states, %.1f GB, in %.0f s" % (n, size / 1e9, time.time() - t0), flush=True)
 
