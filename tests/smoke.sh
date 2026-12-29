@@ -12,12 +12,11 @@
 # and without --since), its telemetry line and eval without readers, and
 # changes and removals (a changed record keeps its place), an id that is
 # none, records on a pipe, ids that name no source, found by their notes
-# or without them, and by an ingest that has them again, and files of the
-# store that are there and can't be read. Each ingest case ends
-# with no id twice in the log,
-# but the records', whose changes reuse ids, and
-# shards byte for byte as a reshard writes them. EPISTEME
-# names the binary (default bin/episteme, built with
+# or without them, and by an ingest that has them again, files of the store
+# that are there and can't be read, and many sources with few files allowed
+# to be open. Each ingest case ends with no id twice in the log, but the
+# records', whose changes reuse ids, and shards byte for byte as a reshard
+# writes them. EPISTEME names the binary (default bin/episteme, built with
 # `bend main.bend -o bin/episteme`).
 set -euo pipefail
 
@@ -826,5 +825,13 @@ for file in config.json "shards/$size" "shards/$size/covered.json" "shards/$size
     rm -rf "$work/good" "$shut"; cp -r "$kept" "$shut"
   done
 done
+
+# few files allowed to be open are enough, however many sources there are
+EPISTEME_HOME=$work/many
+seq 60 | while read -r i; do say "s$i" "note:$i" "Note $i."; done | "$bin" ingest records - > /dev/null 2>&1
+"$bin" sources > "$work/want.txt"
+[ "$(wc -l < "$work/want.txt")" = 61 ] || fail "sixty sources: $(cat "$work/want.txt")"
+(ulimit -n 24; "$bin" sources > "$work/out.txt" 2> "$work/err.txt") || fail "sources with 24 files: $(cat "$work/err.txt")"
+cmp "$work/out.txt" "$work/want.txt" || fail "sources with 24 files: $(cat "$work/out.txt")"
 
 echo "smoke: ok"

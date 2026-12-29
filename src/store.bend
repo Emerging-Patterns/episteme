@@ -1484,6 +1484,44 @@ def Store.put.go(ss: List<&2, S.Shard>, +dir: String, +covered: U32) -> IO(Unit)
         Store.save.in(dir, Store.file(sh), Store.content(sh, covered))
         Store.put.go(rest, dir, covered)
 
+# --- files read at once ---
+
+# how many files one question or command reads at once. A hard disk busy with
+# other work takes tens of milliseconds for a file that is not in memory, and
+# little longer for eight of them, which it may order itself; more gain
+# little. A server that answers a hundred questions beside each other so has
+# fewer than 1,024 files open, which is all a process may where nobody said
+# otherwise
+def Store.beside.most() -> U32:
+  8
+
+# what a read gives, begun once there is a place for it in places, which
+# holds one for each read under way
+def Store.beside.one(-A: Type, read: IO(A), +places: Chan(Unit)) -> IO(A):
+  do IO<A>:
+    _taken : Result<&1, &1, Unit, Unit> <- Chan.send(Unit, places, Unit{})
+    got : A <- read
+    _left : Maybe<&1, Unit> <- Chan.recv(Unit, places)
+    return got
+
+# what the reads give, in order, whichever is done first
+def Store.beside.go(-A: Data, reads: List<&1, IO(A)>, +places: Chan(Unit)) -> IO(List<&2, A>):
+  match reads:
+    case Nil{}:
+      IO.pure(List<&2, A>, [])
+    case Con{read, rest}:
+      do IO<List<&2, A>>:
+        chan : Chan(A) <- IO.fork(A, Store.beside.one(A, read, places))
+        more : List<&2, A> <- Store.beside.go(A, rest, places)
+        got : A <- IO.join(A, chan)
+        return got <> more
+
+# what the reads give, in order, Store.beside.most of them under way at once
+def Store.beside(-A: Data, reads: List<&1, IO(A)>) -> IO(List<&2, A>):
+  do IO<List<&2, A>>:
+    places : Chan(Unit) <- Chan.new(Unit, Store.beside.most())
+    Store.beside.go(A, reads, places)
+
 # --- which shards a source has ---
 
 # the sizes in a file a source had before its sizes file held its set, none
@@ -1528,16 +1566,17 @@ def Store.texts.at(place: Place) -> IO(K.Texts):
         file : String <- Store.peek(dir ++ "/" ++ Store.pad(num) ++ ".json")
         return K.Texts{num, tail, file}
 
-# the texts of the shards at places, in order
-def Store.texts(ps: List<&2, Place>) -> IO(List<&2, K.Texts>):
+# the reads of the texts of the shards at places
+def Store.texts.reads(ps: List<&2, Place>) -> List<&1, IO(K.Texts)>:
   match ps:
     case Nil{}:
-      IO.pure(List<&2, K.Texts>, [])
+      []
     case Con{place, rest}:
-      do IO<List<&2, K.Texts>>:
-        ts : K.Texts <- Store.texts.at(place)
-        more : List<&2, K.Texts> <- Store.texts(rest)
-        return ts <> more
+      Store.texts.at(place) <> Store.texts.reads(rest)
+
+# the texts of the shards at places, in order
+def Store.texts(ps: List<&2, Place>) -> IO(List<&2, K.Texts>):
+  Store.beside(K.Texts, Store.texts.reads(ps))
 
 # how many shards' texts are held at once
 def Store.found.most() -> Nat:
@@ -1862,17 +1901,21 @@ def Store.light.if(picked: Bool, dir: String, +name: String) -> IO(List<&2, Ligh
     case False{}:
       IO.pure(List<&2, Light>, [])
 
-# the lights of the named source directories whose source sels picks, in
-# name order
-def Store.light.dirs(names: List<&2, String>, +sels: List<&2, F.Sel>, +dir: String) -> IO(List<&2, Light>):
+# the reads of the lights of the named source directories whose source sels
+# picks
+def Store.light.reads(names: List<&2, String>, +sels: List<&2, F.Sel>, +dir: String) -> List<&1, IO(List<&2, Light>)>:
   match names:
     case Nil{}:
-      IO.pure(List<&2, Light>, [])
+      []
     case Con{+name, rest}:
-      do IO<List<&2, Light>>:
-        ls : List<&2, Light> <- Store.light.if(F.Filter.reads(sels, name), dir, name)
-        more : List<&2, Light> <- Store.light.dirs(rest, sels, dir)
-        return List.append(&2, Light, ls, more)
+      Store.light.if(F.Filter.reads(sels, name), dir, name) <> Store.light.reads(rest, sels, dir)
+
+# the lights of the named source directories whose source sels picks, in
+# name order
+def Store.light.dirs(names: List<&2, String>, sels: List<&2, F.Sel>, dir: String) -> IO(List<&2, Light>):
+  do IO<List<&2, Light>>:
+    lss : List<&2, List<&2, Light>> <- Store.beside(List<&2, Light>, Store.light.reads(names, sels, dir))
+    return List.concat(&2, Light, lss)
 
 # the names of the source directories to look in: those the filter names,
 # else every name the store has
