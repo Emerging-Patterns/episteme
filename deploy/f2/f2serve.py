@@ -592,7 +592,20 @@ class States:
     def prefetch(self, k):
         """k's state staged on the reader thread: read from disk if RAM
         lacks it, and sent to the GPU, while the GPU scores other shards"""
-        return self.reader.apply_async(self.stage, (k,))
+        return self.reader.apply_async(self.staged, (k,))
+
+    def staged(self, k):
+        """stage(k), or None when it failed: the device had no room for the
+        state, or its file is none. Whoever needs the state then takes it
+        with nothing staged (get), where a failure is dealt with. The error
+        itself is not handed on: a result that raises it is held by the frames
+        it is raised through, and they by it, so the pass that waited, with
+        all the states it had on the device, stayed until Python looked for
+        cycles, and the device had no room for the next question's either"""
+        try:
+            return self.stage(k)
+        except Exception:
+            return None
 
     def try_null(self, k):
         """k's word null from its file, or None when it was not made yet or cannot be read"""
@@ -659,13 +672,8 @@ class States:
             self.n["gpu"] += 1
             return self.gpu[k][0]
         try:  # a file that is not a state (cut short, another layout's) is a miss like an empty one: the shard is read anew
-            have = None
-            if loading is not None:
-                try:
-                    have = loading.get()
-                except f2pass.NoRoom:  # the device had no room to stage it: it is sent as it is taken, with room made for it
-                    pass
-            if have is None:
+            have = loading.get() if loading is not None else None
+            if have is None:  # nothing was staged: it is sent as it is taken, with room made for it
                 if k in self.ram:
                     have = self.ram[k][0] + (None, True)
                 elif self.kept(k):
@@ -1153,6 +1161,8 @@ class Run:
             try:
                 state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial if asked else None, self.pool, among)
             except f2pass.NoRoom:
+                if batch:  # none beside the states in hand: it is the next pass's first, with none beside it
+                    break
                 self.full(k, runs)
                 continue
             batch.append((k, state, null, where))
