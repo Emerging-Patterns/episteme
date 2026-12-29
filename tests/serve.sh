@@ -10,8 +10,10 @@
 # to the notice asked for none and printed as one asked for each, a run's
 # depth said by the flag, the tool's argument or the settings, a reader that
 # cannot rank the run asked once more and then the question refused with its
-# reason, and one that ranks no run and names more than fits said to have
-# printed nothing. EPISTEME names the binary (default bin/episteme); python3 is the MCP client and the ranking reader.
+# reason, one that ranks no run and names more than fits said to have
+# printed nothing, and a since and authors that take nothing of the budget
+# for what they leave out, whether the reader knows the since or not.
+# EPISTEME names the binary (default bin/episteme); python3 is the MCP client and the ranking reader.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -273,5 +275,52 @@ grep -q '^nothing is printed, and the readers did name paragraphs' "$work/err.tx
 pool "$one" 60000
 "$bin" ask --filter book:tiny/ "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask of a reader that ranks nothing, whole: $(cat "$work/err.txt")"
 grep -v '^wall time: ' "$work/out.txt" | cmp -s - "$work/asked.cut" || fail "a reader sent each shard answers otherwise: $(tail -n 5 "$work/out.txt")"
+
+# twelve records of one paragraph, of twelve days, by a and b in turn, and a
+# budget that fits two; the reader ranks the oldest first. What a since
+# leaves out takes nothing of the budget: of a reader that does not know the
+# since the two best of those after it are printed, the rest of them and none
+# before it are kept, and the footer says how many were left out
+for i in $(seq 12); do
+  printf '{"id":"d@%s","ts":"2026-01-%02dT00:00:00.000Z","source":"notes:days/log","author":"%s","text":"On day %s of the log the keeper wrote down what the harbour looked like."}\n' \
+    "$i" "$i" "$([ $((i % 2)) = 1 ] && echo a || echo b)" "$i"
+done > "$work/days.jsonl"
+"$bin" ingest records "$work/days.jsonl" > /dev/null
+days() {  # the days printed for a question with these flags, in order
+  "$bin" ask --filter notes:days/ "$@" "what" > "$work/out.txt" 2> "$work/err.txt" || fail "ask $*: $(cat "$work/err.txt")"
+  printed=$(sed -n 's/^#1: On day \([0-9]*\) of.*$/\1/p' "$work/out.txt" | tr '\n' ' ')
+}
+left() { grep -c "^left out, as before --since or not by an --author: $1 of the paragraphs the readers named; others that match may be missing$" "$work/out.txt" || true; }
+since() { python3 -c "import json, urllib.request; print(json.load(urllib.request.urlopen('http://127.0.0.1:$tport/asked', timeout=5))['since'])"; }
+pool "$one" 2
+turn undated
+days
+[ "$printed" = "1 2 " ] && [ "$(since)" = None ] && ! grep -q '^left out' "$work/out.txt" || fail "with no since: $printed, told $(since)"
+days --since 2026-01-11
+[ "$printed" = "11 12 " ] && [ "$(left 10)" = 1 ] || fail "the two after the since are not the answer: $(cat "$work/out.txt")"
+days --since 2026-01-05
+[ "$printed" = "5 6 " ] && [ "$(left 4)" = 1 ] || fail "the best two after a since: $(cat "$work/out.txt")"
+run=$(sed -n 's/^.* all of it is in \(.*\)\/ (one file per source.*$/\1/p' "$work/out.txt")
+[ "$(sed -n 's/^d@[0-9]*#1: On day \([0-9]*\) of.*$/\1/p' "$run/notes:days_log.md" | tr '\n' ' ')" = "5 6 7 8 9 10 11 12 " ] \
+  || fail "the run file of a since: $(cat "$run/notes:days_log.md")"
+days --since 2026-01-04 --author b
+[ "$printed" = "4 6 " ] && [ "$(left 1)" = 1 ] || fail "the best two by an author after a since: $(cat "$work/out.txt")"
+# its depth spent before the since, that reader leaves nothing, and it is said
+days --since 2026-01-09 --depth 3
+[ "$printed" = "" ] && [ "$(left 3)" = 1 ] || fail "a depth spent before the since: $(cat "$work/out.txt")"
+# one that knows the since spends its depth after it
+turn days
+days --since 2026-01-09 --depth 3
+[ "$printed" = "9 10 " ] && [ "$(since)" = 2026-01-09T00:00:00.000Z ] && ! grep -q '^left out' "$work/out.txt" \
+  || fail "a reader that knows the since, told $(since): $(cat "$work/out.txt")"
+out=$(call ask '{"question": "what", "filter": "notes:days/", "since": "2026-01-12"}')
+case "$out" in *"On day 12 of"*) ;; *) fail "the tool's since: $out" ;; esac
+[ "$(since)" = 2026-01-12T00:00:00.000Z ] || fail "the tool's since was not told: $(since)"
+# a reader sent the shard's text knows neither and ranks nothing: of the two
+# it names, more than the budget, the one by b is all that was asked for
+turn alone
+pool "$one" 1
+days --author b
+[ "$printed" = "2 " ] && [ "$(left 1)" = 1 ] || fail "an author asked of a reader that ranks nothing: $(cat "$work/out.txt")"
 
 echo "serve: ok"

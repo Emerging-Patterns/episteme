@@ -17,10 +17,12 @@
 # names a failed read `failed <source> shard <n> at <url>: <why>`, and each
 # `--json` read holds `"shard"`, its place in the run, then `"source"` and
 # `"n"`. With none it asks no reader; else it first sends every instance of
-# the configured pool the run notice `Read.announce(names, question, who,
-# depth)` (the run's shards' own names in run order, and the run's depth when
-# `--depth` or the settings' `depth_tokens` says one; `Reader.notice`,
-# laws/RunNoticeNamesShards.bend, laws/DepthLimitsARankedRun.bend). When an instance's answer told the run's
+# the configured pool the run notice `Read.dated(names, question, who,
+# depth, since)` (the run's shards' own names in run order, the authors the
+# question names, the run's depth when `--depth` or the settings'
+# `depth_tokens` says one, and the since; `Reader.notice`,
+# laws/RunNoticeNamesShards.bend, laws/DepthLimitsARankedRun.bend,
+# laws/FilterComesBeforeTheBudget.bend). When an instance's answer told the run's
 # reads (`Read.first` of each answer's `Read.told`,
 # laws/NoticeAnswerTellsReads.bend) those are the run's reads, no read is
 # asked of any reader, and only the shards whose read named labels are read
@@ -29,15 +31,17 @@
 # (`Read.heard`, laws/UnrankedRunIsSaid.bend), by name on those whose answer
 # was ranked
 # (laws/RankedReadNamesShard.bend). Each shard's read (`Read.ordered`, shard order,
-# laws/EveryShardIsRead.bend) is narrowed to its printed labels
+# laws/EveryShardIsRead.bend) is narrowed (`Answer.of`) to the labels the
+# since and the authors ask for (`Answer.only`,
+# laws/FilterComesBeforeTheBudget.bend), and those to its printed ones
 # (`Rank.narrow` of `Rank.items` for `budget_tokens` and `chars_per_token`,
-# laws/BestRankedArePrinted.bend) and resolved with `Excerpt.resolve` on them
+# laws/BestRankedArePrinted.bend), and resolved with `Excerpt.resolve` on them
 # (laws/ReplyIsOkOrFailed.bend), and the per-shard lists go to `Excerpt.merge`
-# in that order; the reads as they came are resolved and merged the same way,
-# and the count of unknown labels is theirs. Without `--json` it prints
+# in that order; the reads before the budget are resolved and merged the same
+# way, and the count of unknown labels is theirs. Without `--json` it prints
 # `Excerpt.render` of the narrowed reads' merged excerpts and, when the run
-# is not whole (`Rank.whole`), also writes the excerpts of the reads as they
-# came, each source's as `Excerpt.lines` (every line names its record, for
+# is not whole (`Rank.whole`), also writes the excerpts of the reads before
+# the budget, each source's as `Excerpt.lines` (every line names its record, for
 # searching) to `runs/<ISO time>/<source with / as _>.md` (the
 # directory made with `mkdir` without `-p`, so a name in use is never shared:
 # `<ISO time>-1`, `-2`, ... up to 99 are tried next), each page after the
@@ -49,8 +53,9 @@
 # ts) under `Store.home()`, and prints `Read.more` of the directory and of
 # its name under `runs/`, which says how `episteme show` prints a run file
 # (laws/ShowReadsRunFiles.bend); then a blank line
-# and `Read.footer`, its wall time from the start of the command, and, when
-# the log had batches the shards do not hold yet, the line `Packed.left` of
+# and `Read.footer`, its wall time from the start of the command, the line
+# `Answer.left` of how many labels the since and the authors left out, when
+# some were, and, when the log had batches the shards do not hold yet, the line `Packed.left` of
 # how many (laws/QuestionsRunWhileIngestWrites.bend). With
 # `--json` it prints one object `{"excerpts": [{"id", "source", "ts",
 # "author", "paras": [[n, start, end, text]]}], "reads": [Read...]}` of the
@@ -62,7 +67,8 @@
 # Why it is trusted: It is IO sequencing over
 # laws/FilterHitsChosenSources.bend, laws/ChatFilterNamesAProject.bend,
 # laws/SinceKeepsRecentShards.bend, laws/SinceDropsOldExcerpts.bend,
-# laws/NoSinceChangesNothing.bend, laws/ResolveKeepsNamedParagraphs.bend,
+# laws/FilterComesBeforeTheBudget.bend, laws/NoSinceChangesNothing.bend,
+# laws/ResolveKeepsNamedParagraphs.bend,
 # laws/MergeOrdersByTime.bend, laws/RecalledMeansOverlap.bend,
 # laws/RequestAdmitsOnlyLabels.bend, laws/ReplyIsOkOrFailed.bend,
 # laws/EveryShardIsRead.bend, laws/FailedReadsListed.bend,
@@ -102,7 +108,7 @@
 # every shard of the run is read before the reads. An ingest may write while
 # a question runs. A shard it goes on packing still begins with the
 # paragraphs it had when the question found it, under the same labels, and the
-# labels of any after those, of a later batch, are dropped (`Read.seen`); one
+# labels of any after those, of a later batch, are dropped (`Read.without`); one
 # of a source it packed again
 # from shard 1 does not, and `Store.lits` answers None for it. Then the whole
 # question is asked again, of the new shards, four times at most, and after that
@@ -122,16 +128,22 @@
 # sizes file holds is at or
 # after the since, which is the same test, since some record of a shard is
 # at or after a time exactly when its latest is), so
-# only those are numbered, read and named, and the merged excerpts are
-# `Filter.after(since, ...)` before they are delivered or written. Without
+# only those are numbered, read and named; and of the labels their readers
+# name those of a record before the since are left out before the budget is
+# spent (`Answer.only`, laws/FilterComesBeforeTheBudget.bend). The run
+# notice holds the since, so that a reader that ranks the run spends its own
+# depth on what is asked for too; one that does not know the field names the
+# others as well, and the footer says how many were left out. Without
 # `--since` the run is the one above (laws/NoSinceChangesNothing.bend), and
 # `episteme eval` always runs without one.
 #
 # Why it is trusted: The latest-ts test equals `Filter.fresh` only because
 # string order on `ts` is a total order, which no law here proves. Else it is
 # argument passing and IO sequencing over
-# laws/SinceKeepsRecentShards.bend, laws/SinceDropsOldExcerpts.bend and
-# laws/NoSinceChangesNothing.bend and the run above; `tests/smoke.sh` checks a
+# laws/SinceKeepsRecentShards.bend, laws/SinceDropsOldExcerpts.bend,
+# laws/FilterComesBeforeTheBudget.bend and
+# laws/NoSinceChangesNothing.bend and the run above; `tests/serve.sh` checks a
+# since that a reader is told, and one a reader does not know; `tests/smoke.sh` checks a
 # malformed value (exit 2), a since after every record (no shard read, no
 # reader asked) and a since before them (the shards are read, and the dead
 # pool exits 2).
@@ -140,10 +152,11 @@
 # `Filter.who` of the value, read in main.bend. They narrow the run above in
 # two places: the run notice holds them (`Read.notice(names, question, who)`,
 # laws/RunNoticeNamesShards.bend), so a reader that ranks the run fills its
-# budget from their paragraphs, and the merged excerpts, after the since, are
-# `Filter.by(who, ...)` before they are delivered or written, so no excerpt
+# budget from their paragraphs, and of the labels the readers name those of
+# another author's record are left out before the budget is spent, with those
+# the since leaves out, so no excerpt
 # by another author is delivered whatever a reader returned
-# (laws/AuthorKeepsNamedAuthors.bend). The shards read and the reads are
+# (laws/AuthorKeepsNamedAuthors.bend). The shards read are
 # those of the question without `--author`, its telemetry line names the
 # authors and what it delivered, and without it
 # the run is the one above (laws/NoAuthorChangesNothing.bend); `episteme
@@ -176,7 +189,7 @@ import ./shard.bend as S
 import ./filter.bend as F
 import ./excerpt.bend as E
 import ./read.bend as Rd
-import ./rank.bend as Rk
+import ./answer.bend as An
 import ./echo.bend as Ec
 import ./packed.bend as K
 import ./store.bend as St
@@ -497,14 +510,15 @@ def Ask.read(
   +names: List<&2, Rd.Name>,
   +question: String,
   who: List<&2, String>,
-  depth: Maybe<&2, U32>
+  depth: Maybe<&2, U32>,
+  since: Maybe<&2, String>
 ) -> IO(Reads):
   match ss:
     case Nil{}:
       IO.pure(Reads, Reads{Done{[]}, [], [], ""})
     case Con{_s, _rest}:
       do IO<Reads>:
-        said : Said <- Ask.notice(pool, Rd.Read.announce(names, question, who, depth), names)
+        said : Said <- Ask.notice(pool, Rd.Read.dated(names, question, who, depth, since), names)
         Ask.read.said(said, ss, ls, names, question)
 
 # the shards of lights, in order
@@ -675,66 +689,6 @@ def Ask.out(
         Ask.deliver(whole, xs, all, pages)
         IO.print("\n" ++ foot)
 
-# a question's run before delivery: the excerpts it prints, merged in time
-# order, its reads in shard order with only their printed labels, the run's
-# shards' own names, how many labels the shards do not have, the excerpts
-# of all the readers named, whether the run is whole (it prints them all),
-# the excerpts of each page after the first, and the lines its footer ends
-# with
-type Got is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
-  Got{xs: List<&2, E.Ex>, rs: List<&2, Rd.Read>, names: List<&2, Rd.Name>, unknown: U32,
-    all: List<&2, E.Ex>, whole: Bool, pages: List<&2, List<&2, E.Ex>>, ends: List<&2, String>}
-
-# excerpts of every shard merged, those before the since dropped and, when
-# the question names authors, those by another author
-def Ask.merged(
-  lists: List<&2, List<&2, E.Ex>>,
-  since: Maybe<&2, String>,
-  who: List<&2, String>
-) -> List<&2, E.Ex>:
-  F.Filter.by(who, F.Filter.after(since, E.Excerpt.merge(lists)))
-
-# one page's excerpts: those of its reads, merged
-def Ask.paged.one(
-  got: List<&2, List<&2, E.Ex>> & U32,
-  since: Maybe<&2, String>,
-  who: List<&2, String>
-) -> List<&2, E.Ex>:
-  (lists, _strays) = got
-  Ask.merged(lists, since, who)
-
-# each page's excerpts, the pages given as their reads
-def Ask.paged(
-  pages: List<&2, List<&2, Rd.Read>>,
-  +hits: List<&2, S.Shard>,
-  +since: Maybe<&2, String>,
-  +who: List<&2, String>
-) -> List<&2, List<&2, E.Ex>>:
-  match pages:
-    case Nil{}:
-      []
-    case Con{rs, rest}:
-      Ask.paged.one(Rd.Read.excerpts(hits, rs), since, who) <> Ask.paged(rest, hits, since, who)
-
-# the run of the narrowed reads' excerpts (near) and of the excerpts of the
-# reads as they came (full), each merged, beside the narrowed reads, the
-# shards' names and the pages after the first
-def Ask.got(
-  near: List<&2, List<&2, E.Ex>> & U32,
-  full: List<&2, List<&2, E.Ex>> & U32,
-  whole: Bool,
-  +since: Maybe<&2, String>,
-  +who: List<&2, String>,
-  rs: List<&2, Rd.Read>,
-  names: List<&2, Rd.Name>,
-  pages: List<&2, List<&2, E.Ex>>
-) -> Got:
-  (lists, _strays) = near
-  (every, unknown) = full
-  +xs = Ask.merged(lists, since, who)
-  +all = Ask.merged(every, since, who)
-  Got{xs, rs, names, unknown, all, whole, pages, [Rd.Read.unprinted(xs, all)]}
-
 # the first source of a shard's sources, or ""
 def Ask.source(srcs: List<&2, String>) -> String:
   match srcs:
@@ -782,9 +736,9 @@ def Ask.foot(
   Rd.Read.footer(rs, names, unknown, ms) ++ Ask.foot.ends(ends)
 
 # the run after its reads, printed with the footer; answers the exit code
-def Ask.done(got: Got, json: Bool, +t0: Nat) -> IO(U32):
+def Ask.done(got: An.Got, json: Bool, +t0: Nat) -> IO(U32):
   match got:
-    case Got{xs, +rs, +names, unknown, all, whole, pages, ends}:
+    case An.Got{xs, +rs, +names, unknown, all, whole, pages, ends}:
       do IO<U32>:
         t1 : Nat <- IO.now()
         Ask.out(json, xs, rs, names, Ask.foot(rs, names, unknown, Nat.sub(t1, t0), ends), all, whole, pages)
@@ -794,31 +748,13 @@ def Ask.done(got: Got, json: Bool, +t0: Nat) -> IO(U32):
 type Refusal is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
   Refusal{code: U32, why: String}
 
-# the run of the reads rs: the reads narrowed to their printed labels
-# (Rank.narrow, for the budget), their excerpts, those of rs as they came
-# and those of each page after the first (Rank.rest, at most 99 pages)
-def Ask.cut(
-  +hits: List<&2, S.Shard>,
-  +rs: List<&2, Rd.Read>,
-  +items: List<&2, Rk.Item>,
-  +budget: U32,
-  +per: U32,
-  +since: Maybe<&2, String>,
-  +who: List<&2, String>,
-  names: List<&2, Rd.Name>
-) -> Got:
-  +near = Rk.Rank.narrow(rs, items, budget, per)
-  Ask.got(Rd.Read.excerpts(hits, near), Rd.Read.excerpts(hits, rs),
-    Rk.Rank.whole(items, budget, per), since, who, near, names,
-    Ask.paged(Rk.Rank.rest(rs, items, 99n, budget, per), hits, since, who))
-
 # a run whose footer ends with one more line
-def Ask.ended(res: Result<&2, &2, Refusal, Got>, line: String) -> Result<&2, &2, Refusal, Got>:
+def Ask.ended(res: Result<&2, &2, Refusal, An.Got>, line: String) -> Result<&2, &2, Refusal, An.Got>:
   match res:
     case Fail{r}:
       Fail{r}
-    case Done{Got{xs, rs, names, unknown, all, whole, pages, ends}}:
-      Done{Got{xs, rs, names, unknown, all, whole, pages, List.append(&2, String, ends, [line])}}
+    case Done{An.Got{xs, rs, names, unknown, all, whole, pages, ends}}:
+      Done{An.Got{xs, rs, names, unknown, all, whole, pages, List.append(&2, String, ends, [line])}}
 
 # the run when the reads came back, else the refusal and its exit code 2
 def Ask.came(
@@ -828,20 +764,20 @@ def Ask.came(
   since: Maybe<&2, String>,
   who: List<&2, String>,
   names: List<&2, Rd.Name>
-) -> Result<&2, &2, Refusal, Got>:
+) -> Result<&2, &2, Refusal, An.Got>:
   match got cfg:
     case Fail{up} _:
       Fail{Refusal{2, Rd.Read.refusal(up)}}
     case Done{got} St.Config{_tokens, per, _pool, budget, _depth}:
       +rs = Rd.Read.ordered(hits, got)
-      Done{Ask.cut(hits, rs, Rk.Rank.items(hits, rs), budget, per, since, who, names)}
+      Done{An.Answer.of(hits, rs, since, who, names, budget, per)}
 
 # a question's run or refusal beside what telemetry needs of it: every
 # shard the filter hits, the shards it read, numbered for the run, and
 # their own names
 type Ran is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
   Ran{all: List<&2, S.Shard>, ap: List<&2, Nat>, hits: List<&2, S.Shard>, hp: List<&2, Nat>,
-    names: List<&2, Rd.Name>, res: Result<&2, &2, Refusal, Got>}
+    names: List<&2, Rd.Name>, res: Result<&2, &2, Refusal, An.Got>}
 
 # the run of reads that came back beside what telemetry needs
 def Ask.ran(
@@ -884,14 +820,14 @@ def Ask.passed(reads: Reads, question: String) -> Reads:
 # its shards since, and those of shards that were gone failed
 def Ask.held.got(
   got: Ask.Came(),
-  grown: List<&2, Rd.Grown>,
+  grown: List<&2, Rd.Out>,
   gone: List<&2, U32>
 ) -> Ask.Came():
   match got:
     case Fail{up}:
       Fail{up}
     case Done{rs}:
-      Done{Rd.Read.gone(Rd.Read.seen(rs, grown), gone)}
+      Done{Rd.Read.gone(Rd.Read.without(rs, grown), gone)}
 
 # a run's reads as of when it began, ps the paragraph counts its shards had
 # then (laws/QuestionsRunWhileIngestWrites.bend)
@@ -935,7 +871,8 @@ def Ask.once(
     +kept : List<&2, St.Light> = Ask.recent(since, ls)
     +ss : List<&2, S.Shard> = Ask.shards(kept)
     +names : List<&2, Rd.Name> = Ask.names(ss)
-    +reads : Reads <- Ask.read(Ask.number(ss, 1), kept, Ask.pool(cfg), names, question, who, Ask.depth(cfg))
+    +reads : Reads <- Ask.read(Ask.number(ss, 1), kept, Ask.pool(cfg), names, question, who, Ask.depth(cfg),
+      since)
     +ps : List<&2, Nat> = Ask.counts(kept)
     return Tried{Ask.gone(reads), Ask.broke(reads), Ask.ran(Ask.passed(Ask.held(reads, ps), question),
       Ask.shards(ls), Ask.counts(ls), ps, cfg, since, who, names)}
@@ -1022,19 +959,19 @@ def Ask.left(ready: Result<&2, &2, String, U32>) -> U32:
       left
 
 # a run that missed the log's last left batches
-def Ask.missing(res: Result<&2, &2, Refusal, Got>, left: U32) -> Result<&2, &2, Refusal, Got>:
+def Ask.missing(res: Result<&2, &2, Refusal, An.Got>, left: U32) -> Result<&2, &2, Refusal, An.Got>:
   Ask.ended(res, K.Packed.left(left))
 
 # a result's exit code: its refusal's, else Read.code of its reads
-def Ask.code(res: Result<&2, &2, Refusal, Got>) -> U32:
+def Ask.code(res: Result<&2, &2, Refusal, An.Got>) -> U32:
   match res:
     case Fail{Refusal{code, _why}}:
       code
-    case Done{Got{_xs, rs, _names, _unknown, _all, _whole, _pages, _ends}}:
+    case Done{An.Got{_xs, rs, _names, _unknown, _all, _whole, _pages, _ends}}:
       Rd.Read.code(rs)
 
 # a result's refusal, or ""
-def Ask.why(res: Result<&2, &2, Refusal, Got>) -> String:
+def Ask.why(res: Result<&2, &2, Refusal, An.Got>) -> String:
   match res:
     case Fail{Refusal{_code, why}}:
       why
@@ -1042,19 +979,19 @@ def Ask.why(res: Result<&2, &2, Refusal, Got>) -> String:
       ""
 
 # a result's reads, or none
-def Ask.rs(res: Result<&2, &2, Refusal, Got>) -> List<&2, Rd.Read>:
+def Ask.rs(res: Result<&2, &2, Refusal, An.Got>) -> List<&2, Rd.Read>:
   match res:
     case Fail{_r}:
       []
-    case Done{Got{_xs, rs, _names, _unknown, _all, _whole, _pages, _ends}}:
+    case Done{An.Got{_xs, rs, _names, _unknown, _all, _whole, _pages, _ends}}:
       rs
 
 # a result's excerpts, or none
-def Ask.xs(res: Result<&2, &2, Refusal, Got>) -> List<&2, E.Ex>:
+def Ask.xs(res: Result<&2, &2, Refusal, An.Got>) -> List<&2, E.Ex>:
   match res:
     case Fail{_r}:
       []
-    case Done{Got{xs, _rs, _names, _unknown, _all, _whole, _pages, _ends}}:
+    case Done{An.Got{xs, _rs, _names, _unknown, _all, _whole, _pages, _ends}}:
       xs
 
 # a failed telemetry write on stderr
@@ -1101,10 +1038,10 @@ def Ask.logged(
   since: Maybe<&2, String>,
   who: List<&2, String>,
   ms: Nat
-) -> IO(Result<&2, &2, Refusal, Got>):
+) -> IO(Result<&2, &2, Refusal, An.Got>):
   match ran:
     case Ran{all, ap, hits, hp, names, +res}:
-      do IO<Result<&2, &2, Refusal, Got>>:
+      do IO<Result<&2, &2, Refusal, An.Got>>:
         Ask.tele(T.Tele.line.with(
           T.Asked{ts, via, question, filter, since, who, ms, Ask.code(res), Ask.why(res)},
           all, ap, hits, hp, names, Ask.rs(res), Ask.xs(res)))
@@ -1125,26 +1062,26 @@ def Ask.collect(
   +since: Maybe<&2, String>,
   +who: List<&2, String>,
   +question: String
-) -> IO(Result<&2, &2, Refusal, Got>):
-  do IO<Result<&2, &2, Refusal, Got>>:
+) -> IO(Result<&2, &2, Refusal, An.Got>):
+  do IO<Result<&2, &2, Refusal, An.Got>>:
     ts : String <- Sys.time.now_iso()
     t0 : Nat <- IO.now()
     +cap : U32 <- St.Store.cap(cfg)
     +ready : Result<&2, &2, String, U32> <- St.Store.ready(cap)
     ran : Ran <- Ask.reads.if(ready, cap, cfg, filter, since, who, question)
     t1 : Nat <- IO.now()
-    res : Result<&2, &2, Refusal, Got> <- Ask.logged(ran, ts, via, question, filter, since, who, Nat.sub(t1, t0))
+    res : Result<&2, &2, Refusal, An.Got> <- Ask.logged(ran, ts, via, question, filter, since, who, Nat.sub(t1, t0))
     return Ask.missing(res, Ask.left(ready))
 
 # the run, or stop with its refusal: exit 1 through the store (which frees
 # an ingest's lock), else with its code
-def Ask.gathered(res: Result<&2, &2, Refusal, Got>) -> IO(Got):
+def Ask.gathered(res: Result<&2, &2, Refusal, An.Got>) -> IO(An.Got):
   match res:
     case Done{got}:
-      IO.pure(Got, got)
+      IO.pure(An.Got, got)
     case Fail{Refusal{+code, +why}}:
-      Bool.pick(IO(Got), U32.is_eq(code, 1), St.Store.die(Got, why),
-        IO.die(Got, code, "episteme: " ++ why))
+      Bool.pick(IO(An.Got), U32.is_eq(code, 1), St.Store.die(An.Got, why),
+        IO.die(An.Got, code, "episteme: " ++ why))
 
 # Ask.collect, stopping with its refusal
 def Ask.gather(
@@ -1154,9 +1091,9 @@ def Ask.gather(
   +since: Maybe<&2, String>,
   +who: List<&2, String>,
   +question: String
-) -> IO(Got):
-  do IO<Got>:
-    res : Result<&2, &2, Refusal, Got> <- Ask.collect(via, cfg, filter, since, who, question)
+) -> IO(An.Got):
+  do IO<An.Got>:
+    res : Result<&2, &2, Refusal, An.Got> <- Ask.collect(via, cfg, filter, since, who, question)
     Ask.gathered(res)
 
 # a question over the shards a passed filter hits, from the since on, by
@@ -1172,7 +1109,7 @@ def Ask.go(
   do IO<U32>:
     +t0 : Nat <- IO.now()
     cfg : St.Config <- St.Store.config()
-    got : Got <- Ask.gather("ask", Ask.deep(cfg, depth), filter, since, who, question)
+    got : An.Got <- Ask.gather("ask", Ask.deep(cfg, depth), filter, since, who, question)
     Ask.done(got, json, t0)
 
 # the refusal on stderr and exit 2
@@ -1264,16 +1201,16 @@ def Ask.text(
 
 # a run delivered as text: the excerpts (or where they were written), a
 # blank line and the footer
-def Ask.told(got: Got, +t0: Nat) -> IO(String):
+def Ask.told(got: An.Got, +t0: Nat) -> IO(String):
   match got:
-    case Got{xs, +rs, +names, unknown, all, whole, pages, ends}:
+    case An.Got{xs, +rs, +names, unknown, all, whole, pages, ends}:
       do IO<String>:
         body : String <- Ask.text(whole, xs, all, pages)
         t1 : Nat <- IO.now()
         return body ++ "\n" ++ Ask.foot(rs, names, unknown, Nat.sub(t1, t0), ends)
 
 # the run as text, or its refusal
-def Ask.reply(res: Result<&2, &2, Refusal, Got>, +t0: Nat) -> IO(Result<&2, &2, String, String>):
+def Ask.reply(res: Result<&2, &2, Refusal, An.Got>, +t0: Nat) -> IO(Result<&2, &2, String, String>):
   match res:
     case Fail{Refusal{_code, why}}:
       IO.pure(Result<&2, &2, String, String>, Fail{why})
@@ -1298,7 +1235,7 @@ def Ask.answer.sized(
       do IO<Result<&2, &2, String, String>>:
         +t0 : Nat <- IO.now()
         cfg : St.Config <- St.Store.config()
-        got : Result<&2, &2, Refusal, Got> <- Ask.collect("serve", Ask.deep(cfg, depth), filter, since, who,
+        got : Result<&2, &2, Refusal, An.Got> <- Ask.collect("serve", Ask.deep(cfg, depth), filter, since, who,
           question)
         Ask.reply(got, t0)
 

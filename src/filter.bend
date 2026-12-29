@@ -1,7 +1,8 @@
 # episteme/src/filter: a question's source filter, since and authors, which
-# shards it reads, which excerpts it keeps and whether it may be asked at all.
+# shards it reads, which records it asks for and whether it may be asked at all.
 # Pure: no IO.
 import Base
+import ./record.bend as R
 import ./shard.bend as S
 import ./excerpt.bend as E
 
@@ -242,23 +243,6 @@ def Filter.recent(since: Maybe<&2, String>, ss: List<&2, S.Shard>) -> List<&2, S
     case Some{+t}:
       Filter.recent.go(ss, t)
 
-# the excerpts of xs, in order, whose record is at or after since
-def Filter.after.go(xs: List<&2, E.Ex>, +since: String) -> List<&2, E.Ex>:
-  match xs:
-    case Nil{}:
-      []
-    case Con{+x, rest}:
-      List.filter.put(E.Ex, x, Filter.after.go(rest, since),
-        String.is_ge(E.Excerpt.ts(E.Excerpt.rec(x)), since))
-
-# the excerpts a question with this since delivers: all of xs without one
-def Filter.after(since: Maybe<&2, String>, xs: List<&2, E.Ex>) -> List<&2, E.Ex>:
-  match since:
-    case None{}:
-      xs
-    case Some{+t}:
-      Filter.after.go(xs, t)
-
 # --- the authors ---
 
 # a non-empty piece ahead of rest, or rest when the piece is empty
@@ -295,20 +279,57 @@ def Filter.named(who: List<&2, String>, +author: String) -> Bool:
     case Con{name, rest}:
       List.any.if(_u => Filter.named(rest, author), String.eq(author, name))
 
-# the excerpts of xs, in order, whose record's author is one of who
-def Filter.by.go(xs: List<&2, E.Ex>, +who: List<&2, String>) -> List<&2, E.Ex>:
-  match xs:
-    case Nil{}:
-      []
-    case Con{+x, rest}:
-      List.filter.put(E.Ex, x, Filter.by.go(rest, who),
-        Filter.named(who, E.Excerpt.author(E.Excerpt.rec(x))))
+# --- the records asked for ---
 
-# the excerpts a question that names these authors delivers: all of xs when
-# it names none
-def Filter.by(+who: List<&2, String>, xs: List<&2, E.Ex>) -> List<&2, E.Ex>:
+# True when a record's ts is at or after the since, or there is none
+def Filter.timely(since: Maybe<&2, String>, ts: String) -> Bool:
+  match since:
+    case None{}:
+      True{}
+    case Some{at}:
+      String.is_ge(ts, at)
+
+# True when a record's author is one of who, or who names none
+def Filter.spoken(who: List<&2, String>, author: String) -> Bool:
   match who:
     case Nil{}:
-      xs
-    case Con{_a, _rest}:
-      Filter.by.go(xs, who)
+      True{}
+    case Con{name, rest}:
+      Filter.named(name <> rest, author)
+
+# True when a question with this since and these authors asks for the record
+def Filter.fits(since: Maybe<&2, String>, who: List<&2, String>, +rec: R.Record) -> Bool:
+  Bool.and(Filter.timely(since, E.Excerpt.ts(rec)), Filter.spoken(who, E.Excerpt.author(rec)))
+
+# lab ahead of rest unless its record is asked for
+def Filter.others.put(fits: Bool, lab: S.Shard.Label(), rest: List<&2, S.Shard.Label()>) -> List<&2, S.Shard.Label()>:
+  match fits:
+    case True{}:
+      rest
+    case False{}:
+      lab <> rest
+
+# the labels, from p<idx> on, of the paragraphs of ps whose record a question
+# with this since and these authors does not ask for
+def Filter.others.go(
+  ps: List<&2, S.Shard.Line()>,
+  +idx: U32,
+  +since: Maybe<&2, String>,
+  +who: List<&2, String>
+) -> List<&2, S.Shard.Label()>:
+  match ps:
+    case Nil{}:
+      []
+    case Con{line, rest}:
+      match line:
+        case (+rec, pa):
+          Filter.others.put(Filter.fits(since, who, rec),
+            (S.Shard.label(idx), (E.Excerpt.id(rec), E.Excerpt.n(pa))),
+            Filter.others.go(rest, U32.inc(idx), since, who))
+
+# a shard's labels of the paragraphs whose record a question with this since
+# and these authors does not ask for
+def Filter.others(sh: S.Shard, +since: Maybe<&2, String>, +who: List<&2, String>) -> List<&2, S.Shard.Label()>:
+  match sh:
+    case S.Shard{_n, items, _sources, _chars, _frozen}:
+      Filter.others.go(S.Shard.lines(items), 1, since, who)

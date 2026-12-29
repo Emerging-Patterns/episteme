@@ -10,10 +10,10 @@
 # `Filter.since.arg(v)` is `Done{None}` when no `--since` was given,
 # `Done{Some{t}}` when `Filter.since` reads the value as `t`, and otherwise
 # `Fail` with the text `--since takes YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS.mmmZ,
-# not <value>`. `Filter.recent(since, ss)` keeps the shards a question reads
-# and `Filter.after(since, xs)` the excerpts it delivers. Shards are packed in
-# ingest order, not time order, so a kept shard may also hold older records;
-# `Filter.after` drops their excerpts. No shard format
+# not <value>`. `Filter.recent(since, ss)` keeps the shards a question reads.
+# Shards are packed in ingest order, not time order, so a kept shard may also
+# hold older records; what is named of those is left out
+# (laws/SinceDropsOldExcerpts.bend). No shard format
 # change: the test reads the shard's items. A question applies it to a
 # shard it has not read through the latest record `ts` the source's sizes
 # file holds, which is trusted (src/ask.bend), not proved here. Closed examples check a date, a

@@ -33,10 +33,10 @@ def sources():
 
 
 def render(d, path):
-    """a shard as {"path", "n", "text", "spans", "authors"}: the text Shard.render
-    writes, for each paragraph p<i+1> its (start, end) in the text and its own
-    length, and the author of its record"""
-    parts, spans, authors, at = [], [], [], 0
+    """a shard as {"path", "n", "text", "spans", "authors", "times"}: the text
+    Shard.render writes, for each paragraph p<i+1> its (start, end) in the text
+    and its own length, and the author and the ts of its record"""
+    parts, spans, authors, times, at = [], [], [], [], 0
     for k, it in enumerate(d["items"]):
         rec = it["rec"]
         head = "%s== %s | %s | %s | %s\n" % ("\n" if k else "", rec["source"], rec["ts"], rec["author"], rec["id"])
@@ -47,8 +47,9 @@ def render(d, path):
             parts.append(line)
             spans.append((at, at + len(line) - 1, len(t)))
             authors.append(rec["author"])
+            times.append(rec["ts"])
             at += len(line)
-    return {"path": path, "n": d["n"], "text": "".join(parts), "spans": spans, "authors": authors}
+    return {"path": path, "n": d["n"], "text": "".join(parts), "spans": spans, "authors": authors, "times": times}
 
 
 def read(path):

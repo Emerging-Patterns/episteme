@@ -1,110 +1,64 @@
 # proofs of laws/AuthorKeepsNamedAuthors.bend
 import Base
 import ../src/record.bend as R
-import ../src/filter.bend as F
+import ../src/shard.bend as S
 import ../src/excerpt.bend as E
+import ../src/answer.bend as An
 import ../laws/AuthorKeepsNamedAuthors.bend as Laws
+import ../laws/FilterComesBeforeTheBudget.bend as L1
+import ../laws/defs/AnsweredParagraphs.bend as D2
+import ./FilterComesBeforeTheBudget.bend as P1
+import ./SinceDropsOldExcerpts.bend as P2
+import ./lemmas/BoolFacts.bend as M1
 import ./lemmas/TakeAndAppend.bend as M2
 
-# for either answer of the first test, the code's lazy any is the
-# specification's or
-def any_or(
-  b: Bool,
-  p: Bool,
-  q: Bool,
-  e: {p == q : Bool}
-) -> {List.any.if(_u => p, b) == Bool.or(b, q) : Bool}:
-  match b:
-    case True{}:
-      {==}
-    case False{}:
-      e
+# with no since the lines that fit are those of the authors
+law fitting_by:
+  for ps: List<&2, S.Shard.Line()>
+  for +name: String
+  for +who: List<&2, String>
+  {D2.fitting(ps, None{}, name <> who) == Laws.kept_by(ps, name <> who) : List<&2, S.Shard.Line()>}
 
-# the code's test of an author is the specification's
-law named_eq:
-  for who: List<&2, String>
-  for +author: String
-  {F.Filter.named(who, author) == Laws.one_of(who, author) : Bool}
-
-def named_eq(who, author):
-  match who:
+def fitting_by(ps, name, who):
+  match ps:
     case Nil{}:
       {==}
-    case Con{name, +rest}:
-      any_or(String.eq(author, name), F.Filter.named(rest, author),
-        Laws.one_of(rest, author), named_eq(rest, author))
+    case Con{(R.Record{+id, +ts, +src, +au, +th, +pt, +rps, +ptr}, +pa), +rest}:
+      P2.fitting_put(D2.one_of(name <> who, au), (R.Record{id, ts, src, au, th, pt, rps, ptr}, pa),
+        D2.fitting(rest, None{}, name <> who), Laws.kept_by(rest, name <> who), fitting_by(rest, name, who))
 
-# the code's test of an excerpt's author is the specification's
-def named_author(
-  +who: List<&2, String>,
-  x: E.Ex
-) -> {F.Filter.named(who, E.Excerpt.author(E.Excerpt.rec(x)))
-    == Laws.one_of(who, Laws.ex.author(x)) : Bool}:
-  match x:
-    case E.Ex{rec, _ps}:
-      match rec:
-        case R.Record{_id, _ts, _source, author, _thread, _parent, _paras, _ptr}:
-          named_eq(who, author)
+def Laws.author_excerpts(hits, rs, name, who, sh, hs, numbers, labels):
+  Equal.trans(List<&2, S.Shard.Line()>,
+    D2.lines_named(sh, D2.of_shard(sh, An.Answer.only(rs, hits, None{}, name <> who))),
+    D2.fitting(D2.lines_named(sh, D2.of_shard(sh, rs)), None{}, name <> who),
+    Laws.kept_by(D2.lines_named(sh, D2.of_shard(sh, rs)), name <> who),
+    L1.fitting_alone(hits, rs, None{}, name <> who, sh, hs, numbers, labels),
+    fitting_by(D2.lines_named(sh, D2.of_shard(sh, rs)), name, who))
 
-# the code keeps the excerpts the specification keeps
-law go_eq:
+# excerpts that all fit are by one of the authors
+law fit_by:
   for xs: List<&2, E.Ex>
+  for +since: Maybe<&2, String>
+  for +name: String
   for +who: List<&2, String>
-  {F.Filter.by.go(xs, who) == Laws.kept_by(xs, who) : List<&2, E.Ex>}
+  for h: {D2.all_fit(xs, since, name <> who) == True{} : Bool}
+  {Laws.all_by(xs, name <> who) == True{} : Bool}
 
-def go_eq(xs, who):
+def fit_by(xs, since, name, who, h):
   match xs:
     case Nil{}:
       {==}
-    case Con{+x, +rest}:
-      %named_author(who, x) : {List.filter.put(E.Ex, x, F.Filter.by.go(rest, who),
-        F.Filter.named(who, E.Excerpt.author(E.Excerpt.rec(x))))
-        == List.filter.put(E.Ex, x, Laws.kept_by(rest, who), _) : List<&2, E.Ex>}
-      %go_eq(rest, who) : {List.filter.put(E.Ex, x, F.Filter.by.go(rest, who),
-        F.Filter.named(who, E.Excerpt.author(E.Excerpt.rec(x))))
-        == List.filter.put(E.Ex, x, _, F.Filter.named(who, E.Excerpt.author(E.Excerpt.rec(x))))
-        : List<&2, E.Ex>}
-      {==}
+    case Con{E.Ex{R.Record{+id, +ts, +src, +au, +th, +pt, +rps, +ptr}, _ps}, +rest}:
+      +hh = h
+      +own = Bool.and(D2.in_time(since, ts), D2.one_of(name <> who, au))
+      M2.and_tt(D2.one_of(name <> who, au), Laws.all_by(rest, name <> who),
+        M1.and_r(D2.in_time(since, ts), D2.one_of(name <> who, au),
+          M1.and_l(own, D2.all_fit(rest, since, name <> who), hh)),
+        fit_by(rest, since, name, who, M1.and_r(own, D2.all_fit(rest, since, name <> who), hh)))
 
-def Laws.author_excerpts(name, who, xs):
-  go_eq(xs, name <> who)
-
-# an excerpt put ahead of excerpts all by one of who, when the test keeps
-# it, leaves all by one of who
-def all_put(
-  b: Bool,
-  +x: E.Ex,
-  -r: List<&2, E.Ex>,
-  +who: List<&2, String>,
-  eb: {Laws.one_of(who, Laws.ex.author(x)) == b : Bool},
-  er: {Laws.all_by(r, who) == True{} : Bool}
-) -> {Laws.all_by(List.filter.put(E.Ex, x, r, b), who) == True{} : Bool}:
-  match b:
-    case True{}:
-      M2.and_tt(Laws.one_of(who, Laws.ex.author(x)), Laws.all_by(r, who), eb, er)
-    case False{}:
-      er
-
-# every excerpt the code keeps is by one of who
-law go_all:
-  for xs: List<&2, E.Ex>
-  for +who: List<&2, String>
-  {Laws.all_by(F.Filter.by.go(xs, who), who) == True{} : Bool}
-
-def go_all(xs, who):
-  match xs:
-    case Nil{}:
-      {==}
-    case Con{+x, +rest}:
-      %Equal.sym(Bool, F.Filter.named(who, E.Excerpt.author(E.Excerpt.rec(x))),
-          Laws.one_of(who, Laws.ex.author(x)), named_author(who, x))
-        : {Laws.all_by(List.filter.put(E.Ex, x, F.Filter.by.go(rest, who), _), who)
-          == True{} : Bool}
-      all_put(Laws.one_of(who, Laws.ex.author(x)), x, F.Filter.by.go(rest, who), who,
-        {==}, go_all(rest, who))
-
-def Laws.author_none_other(name, who, xs):
-  go_all(xs, name <> who)
+def Laws.author_none_other(hits, rs, since, name, who, names, budget, per):
+  fit_by(D2.delivered(An.Answer.of(hits, rs, since, name <> who, names, budget, per)), since, name, who,
+    L1.none_else_delivered(hits, rs, since, name <> who, names, budget, per))
 
 def Laws.author_value_example(_u):
   {==}
