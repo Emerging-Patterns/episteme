@@ -149,7 +149,7 @@ long f2_count(const char *text, long size, int n, const int *spans, void *out, l
 // a double a paragraph; and how much of the question each paragraph holds, into held: the sum over the words it has, each
 // weighed by how few of the shards have it. Only the paragraphs that hold a word of the question are visited, and a word
 // it says twice is counted twice
-void f2_bm25(int shards, const void *const *counts, const char *question, long size, double *out, double *held) {
+void f2_word_scores(int shards, const void *const *counts, const char *question, long size, double *out, double *held) {
     std::vector<Counts> of;
     std::vector<long> first;
     long n = 0, total = 0;

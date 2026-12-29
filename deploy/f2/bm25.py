@@ -8,7 +8,7 @@ import f2pass
 
 LIB = ctypes.CDLL(os.environ.get("F2_BM25") or os.path.join(os.path.dirname(f2pass.__file__), "libf2bm25.so"))
 LIB.f2_count.restype, LIB.f2_count.argtypes = ctypes.c_long, [ctypes.c_char_p, ctypes.c_long, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
-LIB.f2_bm25.restype, LIB.f2_bm25.argtypes = None, [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p), ctypes.c_char_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
+LIB.f2_word_scores.restype, LIB.f2_word_scores.argtypes = None, [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p), ctypes.c_char_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
 
 
 def count(sh):
@@ -29,5 +29,5 @@ def scores(counts, paras, question):
     (paras in all), as doubles: what f2pass.fuse reads; and how much of the
     question each paragraph holds: which shards to read first"""
     out, held, raw = (ctypes.c_double * paras)(), (ctypes.c_double * paras)(), question.encode()
-    LIB.f2_bm25(len(counts), (ctypes.c_char_p * len(counts))(*counts), raw, len(raw), out, held)
+    LIB.f2_word_scores(len(counts), (ctypes.c_char_p * len(counts))(*counts), raw, len(raw), out, held)
     return out, held
