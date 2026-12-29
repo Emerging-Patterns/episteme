@@ -16,24 +16,31 @@
 # record after it have been taken (`later_wins`). The source is said in the
 # line above the record (laws/ExcerptsRenderAsText.bend).
 #
-# How it is found: the last record with the id is, in all but a few cases,
-# no removal, and is then the one: its line alone is read
-# (laws/ShowFindsAnyId.bend). When it is a removal, each batch that was asked
-# for it is read whole, one line in memory at a time, for all the records with
-# the id (`Ids.more`), and the one is taken from those. An id no batch has is
-# not looked for twice (`Ids.again`). That gives what a pass over the whole
-# log would (`finds_what_is_held`), whatever an ingest that was cut off left
-# of the notes; and without them (covered 0, no notes) as well.
+# An id `<source>@<key>` names a source (`Live.source`,
+# laws/ShowReadsOneSource.bend) and means that one's record: when that source
+# holds the id its current record is printed, whatever other sources wrote
+# later (`named_wins`), and else the one any id gets (`else_anywhere`).
+# `Live.meant` is the two together.
 #
-# An id that names a source which holds it is shown from there
-# (laws/ShowReadsOneSource.bend); when that source holds it no more, it is
-# looked up like any other.
+# How it is found: the last record with the id is, in all but a few cases,
+# no removal and of the source the id names, if it names one, and is then the
+# one (`Ids.sure`): its line alone is read (laws/ShowFindsAnyId.bend). Else
+# each batch that was asked for it is read whole, one line in memory at a
+# time, for all the records with the id (`Ids.more`), and the one is taken from
+# those. An id no batch has is not looked for twice (`Ids.again`). That gives
+# what a pass over the whole log would (`finds_what_is_held`), whatever an
+# ingest that was cut off left of the notes; and without them (covered 0, no
+# notes) as well.
+#
+# While the notes are behind the shards (`Ids.behind`), as when they are lost,
+# an id that names a source is looked for in that one's shards first, and what
+# is found there is the same (`shards_say_the_same`).
 #
 # Trusted, not proved: src/store.bend reads the batches in the order they are
-# listed, and main.bend looks into the source an id names first.
+# listed, and main.bend goes to the shards only when the notes are behind.
 # `tests/smoke.sh` shows ids that were removed from one source of two.
-# also rests on: laws/ShowFindsAnyId.bend, laws/InputIsComparedByNotes.bend
-# and laws/LiveKeepsLastVersion.bend
+# also rests on: laws/ShowFindsAnyId.bend, laws/ShowReadsOneSource.bend,
+# laws/InputIsComparedByNotes.bend and laws/LiveKeepsLastVersion.bend
 import Base
 import ../src/para.bend as P
 import ../src/record.bend as R
@@ -42,6 +49,7 @@ import ../src/live.bend as L
 import ../src/ids.bend as I
 import ./ShowFindsAnyId.bend as F
 import ./InputIsComparedByNotes.bend as D1
+import ./defs/CurrentRecords.bend as D2
 
 # the records of xs with the id, in order
 def having(+id: String, xs: List<&2, R.Record>) -> List<&2, R.Record>:
@@ -70,10 +78,11 @@ def versions(asks: List<&2, I.Asked>, +id: String, +log: List<&2, F.Batch>) -> L
         List.reverse(&2, R.Record, gone_through(id, F.lines(num, log), [])))
 
 # what `show` prints when the batches asks are asked for the id: what the last
-# record says is current, else what another source holds
+# record says is current, unless it is of another source than the id names,
+# else what all its records say
 def held(+asks: List<&2, I.Asked>, +id: String, +log: List<&2, F.Batch>) -> Maybe<&2, R.Record>:
-  F.either(R.Record, I.Ids.now(D1.asked(asks, id, log)),
-    L.Live.anywhere(versions(I.Ids.again(D1.asked(asks, id, log), asks), id, log)))
+  F.either(R.Record, I.Ids.sure(L.Live.source(id), D1.asked(asks, id, log)),
+    L.Live.meant(L.Live.source(id), id, versions(I.Ids.again(D1.asked(asks, id, log), asks), id, log)))
 
 # what `show` prints for an id by what is known of it, the log's last batch
 # being top
@@ -85,7 +94,7 @@ def shown(+id: String, +top: Nat, known: I.Known, +log: List<&2, F.Batch>) -> Ma
 # --- the laws ---
 
 # LAW: whichever batches were noted, as long as those up to covered were, the
-# record found is the last of those with the id that a source holds
+# record found is the one meant by the id among all the log has with it
 law finds_what_is_held:
   for +id: String
   for +top: Nat
@@ -98,7 +107,44 @@ law finds_what_is_held:
   for ht: D1.counted(log, top)
   for hm: F.marked(log, covered, List.append(&2, U32, news, olds))
   {shown(id, top, I.Ids.with(covered, F.loose(news, log), Some{F.shelf(I.Ids.shelf(I.Ids.key(id)), olds, log)}), log)
-    == L.Live.anywhere(having(id, F.flat(log))) : Maybe<&2, R.Record>}
+    == L.Live.meant(L.Live.source(id), id, having(id, F.flat(log))) : Maybe<&2, R.Record>}
+
+# LAW: which is the current record of the source the id names, when that has
+# one, whatever other sources have
+law named_wins:
+  for +id: String
+  for +src: String
+  for +xs: List<&2, R.Record>
+  for +rec: R.Record
+  for e: {L.Live.find(id, S.Shard.only(src, xs)) == Some{rec} : Maybe<&2, R.Record>}
+  {L.Live.meant(Some{src}, id, having(id, xs)) == Some{rec} : Maybe<&2, R.Record>}
+
+# LAW: and else the last that any source holds
+law else_anywhere:
+  for +id: String
+  for +src: String
+  for +xs: List<&2, R.Record>
+  for e: {L.Live.find(id, S.Shard.only(src, xs)) == None{} : Maybe<&2, R.Record>}
+  {L.Live.meant(Some{src}, id, having(id, xs)) == L.Live.anywhere(having(id, xs)) : Maybe<&2, R.Record>}
+
+# LAW: a record found in the shards of the source the id names, olds being the
+# records packed, and among those with the id waiting of batches not packed yet,
+# is that one
+law shards_say_the_same:
+  for +cap: U32
+  for +id: String
+  for +src: String
+  for +bs: List<&2, List<&2, R.Record>>
+  for +olds: List<&2, R.Record>
+  for +waiting: List<&2, R.Record>
+  for +rec: R.Record
+  for hc: D2.counted_all(bs)
+  for hf: D2.filled_all(bs)
+  for hx: {S.Shard.only(src, olds) == D2.flat(bs) : List<&2, R.Record>}
+  for e: {L.Live.latest(id, S.Shard.only(src, having(id, waiting)),
+      L.Live.held(S.Shard.pack(cap, 1, D2.after(bs, [])))) == Some{rec} : Maybe<&2, R.Record>}
+  {L.Live.meant(Some{src}, id, having(id, List.append(&2, R.Record, olds, waiting))) == Some{rec}
+    : Maybe<&2, R.Record>}
 
 # LAW: the record is the current one of its source
 law held_by_its_source:

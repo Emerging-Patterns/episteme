@@ -95,11 +95,12 @@
 # `Store.ids.mend` reads the last bytes of each shelf and removes `ids/noted`
 # when one is lost or cut short, so that all are noted again
 # (laws/LostNotesAreWrittenAgain.bend).
-# `Store.find(id)` reads `ids/noted` and then the id's shelf, and the log's
-# batches as `Ids.asks` lists them, the last first (laws/ShowFindsAnyId.bend): a
-# line at its byte with `File.read_at`, or a batch line by line, of which
-# only a line that opens as a record of the id does is parsed. When what it
-# finds is a removal it goes through the same batches line by line for all the
+# `Store.told(id)` reads `ids/noted` and then the id's shelf, and `Store.find`
+# by what they tell the log's batches as `Ids.asks` lists them, the last first
+# (laws/ShowFindsAnyId.bend): a line at its byte with `File.read_at`, or a
+# batch line by line, of which only a line that opens as a record of the id
+# does is parsed. When what it finds is a removal, or of another source than
+# the id names, it goes through the same batches line by line for all the
 # records with the id (laws/ShowFindsWhatASourceHolds.bend). `Store.known`
 # reads `ids/noted` and then each shelf that one of an input's ids is on, one
 # in memory at a time, and `Store.lasts` reads the batches `Ids.lines` lists
@@ -764,19 +765,6 @@ def Store.batch.file(+file: String) -> IO(Batch):
 type Numbered is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
   Numbered{num: U32, recs: List<&2, R.Record>}
 
-# the records of the log batches from the one numbered num on, left of them,
-# in log order
-def Store.waiting(left: Nat, +num: U32) -> IO(List<&2, R.Record>):
-  match left:
-    case 0n:
-      IO.pure(List<&2, R.Record>, [])
-    case 1n+rest:
-      do IO<List<&2, R.Record>>:
-        path : String <- Store.batch.path(num)
-        b : Batch <- Store.batch.file(path)
-        more : List<&2, R.Record> <- Store.waiting(rest, U32.inc(num))
-        return List.append(&2, R.Record, Store.batch.recs(b), more)
-
 # the directory of the shards of one size
 def Store.dir(chars: U32) -> IO(String):
   Store.path("shards/" ++ U32.show(chars))
@@ -1285,14 +1273,24 @@ def Store.versions(asks: List<&2, I.Asked>, +id: String) -> IO(List<&2, R.Record
         return List.append(&2, R.Record, more, List.reverse(&2, R.Record, recs))
 
 # what the last record found with the id says is current, else, when it is a
-# removal, the record another source holds still, if any
+# removal or of another source than the id names, what all its records say
 def Store.find.held(+got: Maybe<&2, R.Record>, +asks: List<&2, I.Asked>, +id: String) -> IO(Maybe<&2, R.Record>):
-  Store.asked.or(I.Ids.now(got), _u => do IO<Maybe<&2, R.Record>>:
+  Store.asked.or(I.Ids.sure(L.Live.source(id), got), _u => do IO<Maybe<&2, R.Record>>:
     recs : List<&2, R.Record> <- Store.versions(I.Ids.again(got, asks), id)
-    return L.Live.anywhere(recs))
+    return L.Live.meant(L.Live.source(id), id, recs))
 
-# the record with the id by what its notes tell
-def Store.find.on(known: I.Known, +id: String) -> IO(Maybe<&2, R.Record>):
+# what the notes tell of the id. `ids/noted` is read before the shelf: notes put
+# on the shelf since are there twice, and none is missed
+def Store.told(id: String) -> IO(I.Known):
+  do IO<I.Known>:
+    ix : I.Index <- Store.ids.index()
+    dir : String <- Store.ids()
+    shelf : String <- Store.peek(dir ++ "/" ++ U32.show(I.Ids.shelf(I.Ids.key(id))))
+    return I.Ids.told(ix, shelf)
+
+# the record meant by the id, by what its notes tell: the one its source holds
+# when the id names one that does, else the last that a source holds, or none
+def Store.find(known: I.Known, +id: String) -> IO(Maybe<&2, R.Record>):
   match known:
     case I.Known{+covered, notes}:
       do IO<Maybe<&2, R.Record>>:
@@ -1301,16 +1299,6 @@ def Store.find.on(known: I.Known, +id: String) -> IO(Maybe<&2, R.Record>):
           I.Ids.places(I.Ids.key(id), notes))
         got : Maybe<&2, R.Record> <- Store.last(asks, id)
         Store.find.held(got, asks, id)
-
-# the last record with the id that a source holds still, or none. `ids/noted`
-# is read before the shelf: notes put on the shelf since are there twice, and
-# none is missed
-def Store.find(+id: String) -> IO(Maybe<&2, R.Record>):
-  do IO<Maybe<&2, R.Record>>:
-    ix : I.Index <- Store.ids.index()
-    dir : String <- Store.ids()
-    shelf : String <- Store.peek(dir ++ "/" ++ U32.show(I.Ids.shelf(I.Ids.key(id))))
-    Store.find.on(I.Ids.told(ix, shelf), id)
 
 # of the notes on some shelves those of the numbers keys, or None when one of
 # the shelves is lost: one shelf in memory at a time

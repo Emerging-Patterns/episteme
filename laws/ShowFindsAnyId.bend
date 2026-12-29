@@ -1,12 +1,13 @@
 # `episteme show <id>` prints the record of the log's last batch that has the
-# id, for an id that names no source too, and reads one line of the log for
-# it, not the log. When that one is a removal, another source may hold the id
-# still (laws/ShowFindsWhatASourceHolds.bend).
+# id, whether it names a source or not, and reads one line of the log for it,
+# not the log, nor any shard. When that one is a removal, or of another source
+# than the id names, another source may hold the id still
+# (laws/ShowFindsWhatASourceHolds.bend).
 #
-# An id that does not name its source (laws/ShowReadsOneSource.bend) says
-# nothing of where its records are. An ingest notes it: for every line of a
-# batch the id's number (`Ids.key`), the batch and the byte the line begins
-# at, ahead of the notes there are, with the last batch noted. When the notes
+# An id says nothing of where in the log its records are. An ingest notes it:
+# for every line of a batch the id's number (`Ids.key`), the batch and the
+# byte the line begins at, ahead of the notes there are, with the last batch
+# noted. When the notes
 # are many they go on shelves by number (`Ids.mine`). `show` takes the notes
 # that are on no shelf and those of the one shelf the id can be on
 # (`Ids.with`), and goes through the log's batches, the last first

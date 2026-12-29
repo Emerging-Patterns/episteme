@@ -3,6 +3,7 @@ import Base
 import ../src/record.bend as R
 import ../src/shard.bend as S
 import ../src/live.bend as L
+import ../src/ids.bend as I
 import ../laws/ShowReadsOneSource.bend as Laws
 import ../laws/ChangedRecordKeepsItsPlace.bend as CK
 import ../laws/SourceShardsHoldCurrentRecords.bend as SH
@@ -33,6 +34,21 @@ def none_noat(key, h):
         M2.not_t(Char.is_eq(chr, '@'), M1.and_l(Bool.not(Char.is_eq(chr, '@')), Laws.noat(rest), h)))
         : {L.Live.cut.if(_, chr, None{}) == None{} : Maybe<&2, String>}
       {==}
+
+def Laws.noted_reads_no_shard(knowns, mark, h):
+  match knowns:
+    case Nil{}:
+      {==}
+    case Con{I.Known{+covered, _notes}, +rest}:
+      match h:
+        case (one, more):
+          %Equal.sym(Bool, U32.is_lt(covered, mark), False{}, one)
+            : {Bool.or(_, I.Ids.behind(rest, mark)) == False{} : Bool}
+          Laws.noted_reads_no_shard(rest, mark, more)
+
+def Laws.lost_notes_are_behind(_covered, _notes, others, mark, h):
+  %Equal.sym(Bool, U32.is_lt(0, mark), True{}, h) : {Bool.or(_, I.Ids.behind(others, mark)) == True{} : Bool}
+  {==}
 
 def Laws.source_named(src, key, h):
   match src:

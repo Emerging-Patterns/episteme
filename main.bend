@@ -11,14 +11,15 @@
 # id that a source holds, and none when no source does
 # (laws/ShowFindsWhatASourceHolds.bend). `<id>#<n>` is the record whose id is
 # all of that, when there is one, else paragraph `n`
-# (laws/ShowWantsIdAndParagraph.bend). When the id names a
-# source (`Live.source`) that has shards of the configured size, it reads
-# only those and the log's batches they do not hold yet, and takes
-# `Live.latest` of their records, the source's current one
-# (laws/ShowReadsOneSource.bend); otherwise, or when that source has none, it
-# reads the line of the log an ingest noted for the id, and the batches not
-# noted yet (`Store.find`, laws/ShowFindsAnyId.bend), and, when that line
-# removes the id from its source, the batches that have the id. It
+# (laws/ShowWantsIdAndParagraph.bend). It reads the line of the log an ingest
+# noted for the id, and the batches not noted yet (`Store.find`,
+# laws/ShowFindsAnyId.bend), and, when that line removes the id from its
+# source or is of another source than the id names (`Live.source`), the
+# batches that have the id. Only while the notes are behind the shards, as
+# when they are lost (`Ids.behind`), it first looks for an id that names a
+# source in that one's shards of the configured size and the log's batches
+# they do not hold yet, and takes `Live.latest` of their records
+# (laws/ShowReadsOneSource.bend). It
 # prints the record as `Excerpt.render` writes one excerpt, with all its
 # paragraphs or paragraph `n`; then, for a `ptr` of `file:<path>:<line>`, that
 # line of the file, one line of it in memory at a time, and for
@@ -58,6 +59,7 @@ import ./src/record.bend as R
 import ./src/shard.bend as S
 import ./src/excerpt.bend as E
 import ./src/live.bend as L
+import ./src/ids.bend as I
 import ./src/packed.bend as K
 import ./src/store.bend as St
 import ./src/ingest.bend as In
@@ -236,59 +238,94 @@ def show.found(got: Maybe<&2, Cl.Got>, +arg: String) -> IO(Result<&2, &2, String
         case R.Record{_id, _ts, _source, _author, _thread, _parent, paras, _ptr}:
           show.rec(Cl.Cli.picked(num, paras), rec, arg)
 
-# the record the log has for each of the ids wanted
-def show.finds(wants: List<&2, Cl.Want>) -> IO(List<&2, Maybe<&2, R.Record>>):
+# what the notes tell of each of the ids wanted
+def show.told(wants: List<&2, Cl.Want>) -> IO(List<&2, I.Known>):
+  match wants:
+    case Nil{}:
+      IO.pure(List<&2, I.Known>, [])
+    case Con{Cl.Want{id, _num}, rest}:
+      do IO<List<&2, I.Known>>:
+        known : I.Known <- St.Store.told(id)
+        more : List<&2, I.Known> <- show.told(rest)
+        return known <> more
+
+# the record the log has for each of the ids wanted, by what is told of it
+def show.finds(wants: List<&2, Cl.Want>, knowns: List<&2, I.Known>) -> IO(List<&2, Maybe<&2, R.Record>>):
+  match wants knowns:
+    case Con{Cl.Want{id, _num}, rest} Con{known, others}:
+      do IO<List<&2, Maybe<&2, R.Record>>>:
+        got : Maybe<&2, R.Record> <- St.Store.find(known, id)
+        more : List<&2, Maybe<&2, R.Record>> <- show.finds(rest, others)
+        return got <> more
+    case _ _:
+      IO.pure(List<&2, Maybe<&2, R.Record>>, [])
+
+# the first of the wanted that the log has
+def show.find(+wants: List<&2, Cl.Want>, knowns: List<&2, I.Known>) -> IO(Maybe<&2, Cl.Got>):
+  do IO<Maybe<&2, Cl.Got>>:
+    finds : List<&2, Maybe<&2, R.Record>> <- show.finds(wants, knowns)
+    return Cl.Cli.chosen(wants, finds)
+
+# the record the source named has for each of the ids wanted, among those its
+# shards hold and the ones of the log's batches not packed yet, which are asked
+# for the id one line in memory at a time: they may be most of the log
+def show.near(
+  wants: List<&2, Cl.Want>,
+  +named: String,
+  +waiting: List<&2, I.Asked>,
+  +held: List<&2, R.Record>
+) -> IO(List<&2, Maybe<&2, R.Record>>):
   match wants:
     case Nil{}:
       IO.pure(List<&2, Maybe<&2, R.Record>>, [])
-    case Con{Cl.Want{id, _num}, rest}:
+    case Con{Cl.Want{+id, _num}, rest}:
       do IO<List<&2, Maybe<&2, R.Record>>>:
-        got : Maybe<&2, R.Record> <- St.Store.find(id)
-        more : List<&2, Maybe<&2, R.Record>> <- show.finds(rest)
-        return got <> more
-
-# the first of the wanted that the log has
-def show.find(+wants: List<&2, Cl.Want>) -> IO(Maybe<&2, Cl.Got>):
-  do IO<Maybe<&2, Cl.Got>>:
-    finds : List<&2, Maybe<&2, R.Record>> <- show.finds(wants)
-    return Cl.Cli.chosen(wants, finds)
-
-# the record a source has for each of the ids wanted, among those its shards
-# hold and the ones of the log's batches not packed yet
-def show.near(
-  wants: List<&2, Cl.Want>,
-  +waiting: List<&2, R.Record>,
-  +held: List<&2, R.Record>
-) -> List<&2, Maybe<&2, R.Record>>:
-  match wants:
-    case Nil{}:
-      []
-    case Con{Cl.Want{id, _num}, rest}:
-      L.Live.latest(id, waiting, held) <> show.near(rest, waiting, held)
+        recs : List<&2, R.Record> <- St.Store.versions(waiting, id)
+        more : List<&2, Maybe<&2, R.Record>> <- show.near(rest, named, waiting, held)
+        return L.Live.latest(id, S.Shard.only(named, recs), held) <> more
 
 # got, else the first of the wanted that the log has
-def show.or(got: Maybe<&2, Cl.Got>, wants: List<&2, Cl.Want>) -> IO(Maybe<&2, Cl.Got>):
+def show.or(got: Maybe<&2, Cl.Got>, wants: List<&2, Cl.Want>, knowns: List<&2, I.Known>) -> IO(Maybe<&2, Cl.Got>):
   match got:
     case Some{one}:
       IO.pure(Maybe<&2, Cl.Got>, Some{one})
     case None{}:
-      show.find(wants)
+      show.find(wants, knowns)
 
-# the first of the wanted: from the shards of the source their ids name, when
-# they name one, and the log's batches not packed yet, else, as when it has
-# none of them, where the log has the last one that a source holds still
-def show.lookup(src: Maybe<&2, String>, +cap: U32, +wants: List<&2, Cl.Want>) -> IO(Maybe<&2, Cl.Got>):
-  match src:
-    case None{}:
-      show.find(wants)
-    case Some{+named}:
+# the first of the wanted, where the log has it; when the notes are behind the
+# shards, from those of the source named first, and the log's batches they
+# lack, since without notes the log is read whole
+def show.by(
+  behind: Bool,
+  +named: String,
+  +cap: U32,
+  +mark: U32,
+  +wants: List<&2, Cl.Want>,
+  knowns: List<&2, I.Known>
+) -> IO(Maybe<&2, Cl.Got>):
+  match behind:
+    case False{}:
+      show.find(wants, knowns)
+    case True{}:
       do IO<Maybe<&2, Cl.Got>>:
-        +mark : U32 <- St.Store.mark(cap)
         left : U32 <- St.Store.left(mark)
-        waiting : List<&2, R.Record> <- St.Store.waiting(U32.to_nat(left), U32.inc(mark))
         dir : String <- St.Store.src(cap, named)
         ss : List<&2, S.Shard> <- St.Store.held(dir)
-        show.or(Cl.Cli.chosen(wants, show.near(wants, S.Shard.only(named, waiting), L.Live.held(ss))), wants)
+        near : List<&2, Maybe<&2, R.Record>> <- show.near(wants, named,
+          I.Ids.asks(U32.to_nat(U32.add(mark, left)), mark, []), L.Live.held(ss))
+        show.or(Cl.Cli.chosen(wants, near), wants, knowns)
+
+# the first of the wanted, their ids naming the source src or none
+def show.lookup(src: Maybe<&2, String>, wants: List<&2, Cl.Want>, +knowns: List<&2, I.Known>) -> IO(Maybe<&2, Cl.Got>):
+  match src:
+    case None{}:
+      show.find(wants, knowns)
+    case Some{named}:
+      do IO<Maybe<&2, Cl.Got>>:
+        cfg : St.Config <- St.Store.config()
+        +cap : U32 <- St.Store.cap(cfg)
+        +mark : U32 <- St.Store.mark(cap)
+        show.by(I.Ids.behind(knowns, mark), named, cap, mark, wants, knowns)
 
 # the first of the wanted, or the refusal when an argument wants nothing
 def show.want(wants: List<&2, Cl.Want>, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
@@ -297,9 +334,9 @@ def show.want(wants: List<&2, Cl.Want>, +arg: String) -> IO(Result<&2, &2, Strin
       IO.pure(Result<&2, &2, String, Cl.Shown>, Fail{"show needs an id"})
     case Con{want, rest}:
       do IO<Result<&2, &2, String, Cl.Shown>>:
-        cfg : St.Config <- St.Store.config()
-        cap : U32 <- St.Store.cap(cfg)
-        got : Maybe<&2, Cl.Got> <- show.lookup(L.Live.source(arg), cap, want <> rest)
+        +wants : List<&2, Cl.Want> = want <> rest
+        knowns : List<&2, I.Known> <- show.told(wants)
+        got : Maybe<&2, Cl.Got> <- show.lookup(L.Live.source(arg), wants, knowns)
         show.found(got, arg)
 
 # a record, or one paragraph of it, and what its pointer points at; or the

@@ -4,10 +4,10 @@
 # pointer is "removed". The current records of a list are the last record of
 # each id, unless that one is a removal; a source's shards hold its current
 # records, a changed one where its earlier version was (`Live.next`), and
-# `show` finds the last record of an id that is current in its source
-# (`Live.anywhere`). A batch that
-# changes a record holds a removal of its id ahead of the new version, so a
-# batch of a source that changes or removes a record holds a removal. Pure:
+# `show` finds the record an id means (`Live.meant`): the one its source holds
+# when it names one, else the last that any holds (`Live.anywhere`). A batch
+# that changes a record holds a removal of its id ahead of the new version, so
+# a batch of a source that changes or removes a record holds a removal. Pure:
 # no IO.
 import Base
 import ./record.bend as R
@@ -144,6 +144,45 @@ def Live.anywhere(xs: List<&2, R.Record>) -> Maybe<&2, R.Record>:
       None{}
     case Con{+x, +rest}:
       Live.anywhere.or(Live.anywhere(rest), Bool.or(Live.gone(x), Live.sourced(S.Shard.src(x), rest)), x)
+
+# --- the source an id names ---
+
+# what the text from chr on gives: the text before its last "@" when the
+# rest has one, "" when chr is the last "@", else none
+def Live.cut.if(at: Bool, chr: Char, got: Maybe<&2, String>) -> Maybe<&2, String>:
+  match got:
+    case Some{before}:
+      Some{SCon{chr, before}}
+    case None{}:
+      Bool.pick(Maybe<&2, String>, at, Some{""}, None{})
+
+# the text before the last "@" of str, or none when it has no "@": the
+# source a record id names when the id is <source>@<key> with no "@" in
+# the key
+def Live.source(str: String) -> Maybe<&2, String>:
+  match str:
+    case SNil{}:
+      None{}
+    case SCon{+chr, rest}:
+      Live.cut.if(Char.is_eq(chr, '@'), chr, Live.source(rest))
+
+# got, else what follows
+def Live.or(got: Maybe<&2, R.Record>, next: Maybe<&2, R.Record>) -> Maybe<&2, R.Record>:
+  match got:
+    case Some{rec}:
+      Some{rec}
+    case None{}:
+      next
+
+# of the records xs the current one with the id in the source src, when that
+# has one; else, as without a source, the last that any source holds, xs being
+# those with the id
+def Live.meant(src: Maybe<&2, String>, id: String, +xs: List<&2, R.Record>) -> Maybe<&2, R.Record>:
+  match src:
+    case None{}:
+      Live.anywhere(xs)
+    case Some{named}:
+      Live.or(Live.find(id, S.Shard.only(named, xs)), Live.anywhere(xs))
 
 # --- records by their ids ---
 
@@ -389,26 +428,10 @@ def Live.next.by(+m: List<&2, R.Record>, ys: List<&2, R.Record>) -> List<&2, R.R
 def Live.repack(+cap: U32, ss: List<&2, S.Shard>, ys: List<&2, R.Record>) -> List<&2, S.Shard>:
   S.Shard.pack(cap, 1, Live.next.by(Live.held(ss), ys))
 
-# --- the source an id names ---
-
-# what the text from chr on gives: the text before its last "@" when the
-# rest has one, "" when chr is the last "@", else none
-def Live.cut.if(at: Bool, chr: Char, got: Maybe<&2, String>) -> Maybe<&2, String>:
-  match got:
-    case Some{before}:
-      Some{SCon{chr, before}}
-    case None{}:
-      Bool.pick(Maybe<&2, String>, at, Some{""}, None{})
-
-# the text before the last "@" of str, or none when it has no "@": the
-# source a record id names when the id is <source>@<key> with no "@" in
-# the key
-def Live.source(str: String) -> Maybe<&2, String>:
-  match str:
-    case SNil{}:
-      None{}
-    case SCon{+chr, rest}:
-      Live.cut.if(Char.is_eq(chr, '@'), chr, Live.source(rest))
+# --- the record a source's shards hold ---
+#
+# what `show` asks while the notes are behind the shards, and an ingest that
+# compares its input with the shards
 
 # rec when it has the id, else the first of the rest with it
 def Live.pick.if(hit: Bool, rec: R.Record, rest: Maybe<&2, R.Record>) -> Maybe<&2, R.Record>:

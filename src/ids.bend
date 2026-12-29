@@ -16,6 +16,7 @@
 # files and the log (laws/ShowFindsAnyId.bend).
 import Base
 import ./record.bend as R
+import ./shard.bend as S
 import ./live.bend as L
 
 # --- the number of an id ---
@@ -294,6 +295,16 @@ def Ids.told(ix: Index, shelf: String) -> Known:
     case Index{covered, shelved, notes}:
       Ids.with(covered, notes, Ids.shelf_notes(shelved, shelf))
 
+# True when the notes of some id cover fewer of the log's batches than up to
+# mark, the last that is packed into shards: notes were lost, or an ingest is
+# on its way and has not noted its batches yet
+def Ids.behind(knowns: List<&2, Known>, +mark: U32) -> Bool:
+  match knowns:
+    case Nil{}:
+      False{}
+    case Con{Known{covered, _notes}, rest}:
+      Bool.or(U32.is_lt(covered, mark), Ids.behind(rest, mark))
+
 # a place ahead of rest when its note has the number
 def Ids.places.put(hit: Bool, pl: Place, rest: List<&2, Place>) -> List<&2, Place>:
   match hit:
@@ -481,6 +492,32 @@ def Ids.now(got: Maybe<&2, R.Record>) -> Maybe<&2, R.Record>:
       None{}
     case Some{rec}:
       Ids.current(rec)
+
+# rec when it is the source's
+def Ids.own.if(mine: Bool, rec: R.Record) -> Maybe<&2, R.Record>:
+  match mine:
+    case True{}:
+      Some{rec}
+    case False{}:
+      None{}
+
+# the record got when there is one and it is of the source named
+def Ids.own(named: String, got: Maybe<&2, R.Record>) -> Maybe<&2, R.Record>:
+  match got:
+    case None{}:
+      None{}
+    case Some{+rec}:
+      Ids.own.if(String.eq(S.Shard.src(rec), named), rec)
+
+# what the last record found with an id that names the source src, or none,
+# says is the one to show: none when it is of another source, for the one
+# named may hold the id still
+def Ids.sure(src: Maybe<&2, String>, got: Maybe<&2, R.Record>) -> Maybe<&2, R.Record>:
+  match src:
+    case None{}:
+      Ids.now(got)
+    case Some{named}:
+      Ids.now(Ids.own(named, got))
 
 # rec ahead of the others when it has the id
 def Ids.more.if(hit: Bool, rec: R.Record, kept: List<&2, R.Record>) -> List<&2, R.Record>:
