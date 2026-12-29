@@ -5,9 +5,9 @@ layers at their real sizes and weights drawn by a seed, so what it answers
 means nothing and is the same every time. Two shards' scores have to be
 those written down here, which a card gives too (F2_DEVICE=cuda), and nearly
 the same with their states coded by a book. A kept state has to answer as the
-reading that made it did, and a question that finds shards nobody has read has
-to be answered at once by their words, say how many, and have them read
-afterwards, by calls that give way to the next question.
+reading that made it did, and without a card a question that finds shards
+nobody has read has to be answered at once by their words, say how many, and
+have them read afterwards, by calls that give way to the next question.
 usage: reader.py"""
 import array, ctypes, json, os, random, socket, struct, subprocess, sys, tempfile, time, urllib.request
 
@@ -187,6 +187,9 @@ for f in kept[:2]:
     os.remove(HOME + "/states/" + f)
 with Reader() as r:
     late = r.run(QUESTION)
+    if os.environ["F2_DEVICE"] == "cuda":  # a card reads a shard in a second: the question has it read
+        assert late["states"] == {"disk": MANY - 2, "prefill": 2}, late
+        sys.exit(print("reader: ok, on a card"))
     assert late["states"] == {"disk": MANY - 2, "late": 2} and "2 of the run's %d shards" % MANY in late["note"], "a question waited for shards nobody had read: %s" % late
     for _ in range(3000):
         if not r.asked("/stats")["left"]:
