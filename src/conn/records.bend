@@ -8,27 +8,41 @@
 # read stops the run with exit 1; the text is its bytes',
 # laws/InputBytesDecodeAsOneText.bend) and reads each non-empty line with
 # `Intake.lines`; when a line is no record it stops with exit 1 naming the
-# line's number, before it appends anything. Then, for each source the
-# records name, in the order they first come (`Intake.sources`), it takes
-# that source's records, the last of each id (`Intake.last`), reads every
-# shard of the source of the configured size (none when it has none) and
-# their records (`Live.held`, its current records:
-# laws/SourceShardsHoldCurrentRecords.bend), and appends
+# line's number, before it appends anything. Without `--complete` it then
+# reads what ingests noted of the input's ids, of all its sources at once
+# (`Store.known`). For each source the records name, in the order they first
+# come (`Intake.sources`), it takes that source's records, the last of each id
+# (`Intake.last`), and what is current with their ids: the records the notes
+# find in the log, one line read for an id that was noted and nothing for a
+# new one (`Store.lasts`, `Intake.known`, laws/InputIsComparedByNotes.bend).
+# When an id's last record is another source's, when the notes are lost or do
+# not cover the whole log, when they name a thousand lines or more
+# (`Ids.enough`), and with `--complete`, it reads every shard of the source of
+# the configured size instead (none when it has none) and their records
+# (`Live.held`, its current records:
+# laws/SourceShardsHoldCurrentRecords.bend). It appends
 # `Intake.plan(complete, held, records)` with one `Ingest.run` whose cursor is
 # empty, so the next source is read after this one is packed. When the plan
 # has no record it appends nothing. It prints `<source>: <n> records`. No
-# cursor is needed: what is current is read from the store.
+# cursor is needed: what is current is read from the store. `main.bend` has
+# the shards and the notes caught up with the log before a run
+# (`Ingest.caught`), and the store's lock is held until it ends. The batches a
+# run writes itself are not looked at: each is of one source, and no source
+# comes twice.
 #
-# Why it is trusted: It reads a file and the shards, which no law reaches;
-# what a run appends is laws/RecordsInputChanges.bend. `tests/smoke.sh`
+# Why it is trusted: It reads a file, the notes, the log and the shards, which
+# no law reaches; what a run appends is laws/RecordsInputChanges.bend, by the
+# notes as by the shards. `tests/smoke.sh`
 # checks a first run, a run with nothing new appending nothing, a new, a
 # changed and a removed record (`show` gives only the current version and
-# exits 1 for the removed one), a refused line, and two sources in one run.
+# exits 1 for the removed one), a refused line, two sources in one run, and
+# that runs leave the same store by the notes as by the shards.
 import Base
 import ../record.bend as R
 import ../shard.bend as S
 import ../live.bend as L
 import ../intake.bend as I
+import ../ids.bend as Ids
 import ../store.bend as St
 import ../ingest.bend as In
 
@@ -46,32 +60,102 @@ def Records.parsed(res: Result<&2, &2, U32, List<&2, R.Record>>, +path: String) 
     case Done{recs}:
       IO.pure(List<&2, R.Record>, recs)
 
-# append one source's plan against its current records
-def Records.source(+cap: U32, complete: Bool, +src: String, recs: List<&2, R.Record>) -> IO(Unit):
-  do IO<Unit>:
-    +dir : String <- St.Store.src(cap, src)
+# the ids of records, in order
+def Records.ids(xs: List<&2, R.Record>) -> List<&2, String>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{x, rest}:
+      L.Live.id(x) <> Records.ids(rest)
+
+# the current records a source's input is compared with, and the source's
+# shards when they were read for them
+type Against is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
+  Against{held: List<&2, R.Record>, had: Maybe<&2, In.Had>}
+
+# all the current records of a source, from its shards
+def Records.whole(cap: U32, +src: String) -> IO(Against):
+  do IO<Against>:
+    dir : String <- St.Store.src(cap, src)
     +ss : List<&2, S.Shard> <- St.Store.held(dir)
-    n : U32 <- In.Ingest.run(Some{In.Had{src, ss}}, "records", I.Intake.plan(complete, L.Live.held(ss),
-      I.Intake.last(I.Intake.of_source(src, recs))), "")
-    IO.print(src ++ ": " ++ U32.show(n) ++ " records")
+    return Against{L.Live.held(ss), Some{In.Had{src, ss}}}
+
+# the current records found, or else all of the source's
+def Records.found(got: Maybe<&2, List<&2, R.Record>>, cap: U32, src: String) -> IO(Against):
+  match got:
+    case Some{recs}:
+      IO.pure(Against, Against{recs, None{}})
+    case None{}:
+      Records.whole(cap, src)
+
+# the current records a source's input xs is compared with: those of its ids,
+# where the log's notes say, else all of the source's
+def Records.against(known: Maybe<&2, Ids.Known>, cap: U32, +src: String, xs: List<&2, R.Record>) -> IO(Against):
+  match known:
+    case None{}:
+      Records.whole(cap, src)
+    case Some{Ids.Known{covered, notes}}:
+      do IO<Against>:
+        lasts : List<&2, Maybe<&2, R.Record>> <- St.Store.lasts(Records.ids(xs), covered, notes)
+        Records.found(I.Intake.known(src, lasts), cap, src)
+
+# append the plan of a source's records xs against its current ones
+def Records.append(complete: Bool, src: String, xs: List<&2, R.Record>, against: Against) -> IO(Unit):
+  match against:
+    case Against{held, had}:
+      do IO<Unit>:
+        n : U32 <- In.Ingest.run(had, "records", I.Intake.plan(complete, held, xs), "")
+        IO.print(src ++ ": " ++ U32.show(n) ++ " records")
+
+# append one source's plan against its current records
+def Records.source(
+  known: Maybe<&2, Ids.Known>,
+  cap: U32,
+  complete: Bool,
+  +src: String,
+  recs: List<&2, R.Record>
+) -> IO(Unit):
+  do IO<Unit>:
+    +xs : List<&2, R.Record> = I.Intake.last(I.Intake.of_source(src, recs))
+    against : Against <- Records.against(known, cap, src, xs)
+    Records.append(complete, src, xs, against)
 
 # append each source's plan, in order
-def Records.sources(srcs: List<&2, String>, +cap: U32, +complete: Bool, +recs: List<&2, R.Record>) -> IO(Unit):
+def Records.sources(
+  srcs: List<&2, String>,
+  +known: Maybe<&2, Ids.Known>,
+  +cap: U32,
+  +complete: Bool,
+  +recs: List<&2, R.Record>
+) -> IO(Unit):
   match srcs:
     case Nil{}:
       IO.pure(Unit, Unit{})
     case Con{+src, rest}:
       do IO<Unit>:
-        Records.source(cap, complete, src, recs)
-        Records.sources(rest, cap, complete, recs)
+        Records.source(known, cap, complete, src, recs)
+        Records.sources(rest, known, cap, complete, recs)
+
+# what the log's notes tell of the ids of the input, or None when it is the
+# whole of its sources or the notes will not do
+def Records.known(complete: Bool, recs: List<&2, R.Record>) -> IO(Maybe<&2, Ids.Known>):
+  match complete:
+    case True{}:
+      IO.pure(Maybe<&2, Ids.Known>, None{})
+    case False{}:
+      do IO<Maybe<&2, Ids.Known>>:
+        +known : Ids.Known <- St.Store.known(Ids.Ids.keys(recs))
+        left : U32 <- St.Store.left(Ids.Ids.covered(known))
+        return Ids.Ids.enough(known, left)
 
 # store the records of the input at arg; with complete, each source they
 # name is exactly what they hold
-def Records.run(+arg: String, complete: Bool) -> IO(Unit):
+def Records.run(+arg: String, +complete: Bool) -> IO(Unit):
   do IO<Unit>:
     +path : String = Records.path(arg)
     text : String <- St.Store.input(path)
     +recs : List<&2, R.Record> <- Records.parsed(I.Intake.lines(String.lines(text), 1), path)
     cfg : St.Config <- St.Store.config()
     +cap : U32 <- St.Store.cap(cfg)
-    Records.sources(I.Intake.sources(recs, []), cap, complete, recs)
+    known : Maybe<&2, Ids.Known> <- Records.known(complete, recs)
+    Records.sources(I.Intake.sources(recs, []), known, cap, complete, recs)

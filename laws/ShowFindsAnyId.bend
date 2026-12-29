@@ -14,9 +14,11 @@
 # the number (`asks_one_line`), and none when no line's has, so a batch
 # without the id costs nothing. The record on that line is taken when it is
 # one with the id; when it is one of another id with the same number, the
-# batch is read whole. The first record found so is the last the log holds
-# with the id, and what it says is current (`Ids.current`) is what a pass
-# over the whole log gives (`finds_the_last`,
+# batch is read whole. The batches something is asked of are listed first
+# (`Ids.asks`), which gives the same record (`asks_reach_the_log` in
+# laws/InputIsComparedByNotes.bend). The first record found so is the last
+# the log holds with the id, and what it says is current (`Ids.current`) is
+# what a pass over the whole log gives (`finds_the_last`,
 # laws/LiveKeepsLastVersion.bend), and none when no batch has the id.
 #
 # That holds whatever an ingest that was cut off left: for batches noted in

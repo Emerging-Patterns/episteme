@@ -6,6 +6,9 @@
 # so a batch costs an ingest one file however many ids it has; when they are
 # many they go on 64 shelves by number, `ids/<shelf>`, each the last line
 # noted first, and `show` opens that file and the one shelf an id can be on.
+# An ingest of records looks up all its ids in one pass over the shelves they
+# are on, and reads a line of the log for those that have one, not the shards
+# of their sources (laws/InputIsComparedByNotes.bend).
 # A note says where to look and never what is there: what is read at its
 # place is taken only when it is a record of the id, and ids that share a
 # number cost a look more. Pure: no IO; src/store.bend reads and writes the
@@ -225,6 +228,21 @@ def Ids.index.lines(lines: List<&2, String>) -> Index:
 def Ids.index(text: String) -> Index:
   Ids.index.lines(String.lines(text))
 
+# an index given up or kept
+def Ids.within.if(past: Bool, ix: Index) -> Index:
+  match past:
+    case True{}:
+      Ids.empty()
+    case False{}:
+      ix
+
+# the index of a log whose last batch is top: one that noted later ones is of
+# another log, as when batches were taken off its end, and tells nothing
+def Ids.within(top: U32, ix: Index) -> Index:
+  match ix:
+    case Index{+covered, shelved, notes}:
+      Ids.within.if(U32.is_gt(covered, top), Index{covered, shelved, notes})
+
 # --- what is known of an id ---
 
 # the last batch noted, and the notes known
@@ -347,6 +365,38 @@ def Ids.ask.if(after: Bool, num: U32, ps: List<&2, Place>) -> Ask:
 def Ids.ask(+num: U32, covered: U32, ps: List<&2, Place>) -> Ask:
   Ids.ask.if(U32.is_gt(num, covered), num, ps)
 
+# a batch and what is asked of it
+type Asked is Data:
+  Asked{num: U32, ask: Ask}
+
+# a batch ahead of rest when something is asked of it
+def Ids.asks.put(ask: Ask, num: U32, rest: List<&2, Asked>) -> List<&2, Asked>:
+  match ask:
+    case Skip{}:
+      rest
+    case At{off}:
+      Asked{num, At{off}} <> rest
+    case Whole{}:
+      Asked{num, Whole{}} <> rest
+
+# the batches up to top that something is asked of, the last first
+def Ids.asks(top: Nat, +covered: U32, +ps: List<&2, Place>) -> List<&2, Asked>:
+  match top:
+    case 0n:
+      []
+    case 1n+rest:
+      +less = rest
+      +num = U32.from_nat(1n+less)
+      Ids.asks.put(Ids.ask(num, covered, ps), num, Ids.asks(less, covered, ps))
+
+# the same of batches that are all noted: none without a place
+def Ids.lines(top: Nat, +covered: U32, ps: List<&2, Place>) -> List<&2, Asked>:
+  match ps:
+    case Nil{}:
+      []
+    case Con{pl, rest}:
+      Ids.asks(top, covered, pl <> rest)
+
 # whether JSON has one way only to write the character in a text, as itself
 def Ids.plain(+code: U32) -> Bool:
   Bool.and(Bool.and(U32.is_gt(code, 31), U32.is_lt(code, 127)),
@@ -402,3 +452,220 @@ def Ids.kept(id: String, got: Maybe<&2, R.Record>, kept: Maybe<&2, R.Record>) ->
 # what an id's last record says is current: it, or none when it is a removal
 def Ids.current(+rec: R.Record) -> Maybe<&2, R.Record>:
   Bool.pick(Maybe<&2, R.Record>, L.Live.gone(rec), None{}, Some{rec})
+
+# what the last record found with an id says is current, if one was
+def Ids.now(got: Maybe<&2, R.Record>) -> Maybe<&2, R.Record>:
+  match got:
+    case None{}:
+      None{}
+    case Some{rec}:
+      Ids.current(rec)
+
+# --- many ids at once ---
+
+# the numbers of records' ids, in order
+def Ids.keys(xs: List<&2, R.Record>) -> List<&2, U32>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{x, rest}:
+      Ids.key(L.Live.id(x)) <> Ids.keys(rest)
+
+# whether a number is one of keys
+def Ids.wanted(+key: U32, keys: List<&2, U32>) -> Bool:
+  match keys:
+    case Nil{}:
+      False{}
+    case Con{one, rest}:
+      Bool.or(U32.is_eq(one, key), Ids.wanted(key, rest))
+
+# key ahead of rest when it is on the shelf
+def Ids.shelved.put(on: Bool, key: U32, rest: List<&2, U32>) -> List<&2, U32>:
+  match on:
+    case True{}:
+      key <> rest
+    case False{}:
+      rest
+
+# those of keys whose notes are on the shelf, in order
+def Ids.shelved(+shelf: U32, keys: List<&2, U32>) -> List<&2, U32>:
+  match keys:
+    case Nil{}:
+      []
+    case Con{+key, rest}:
+      Ids.shelved.put(U32.is_eq(Ids.shelf(key), shelf), key, Ids.shelved(shelf, rest))
+
+# shelf ahead of the others unless it is one of them
+def Ids.homes.put(there: Bool, shelf: U32, rest: List<&2, U32>) -> List<&2, U32>:
+  match there:
+    case True{}:
+      rest
+    case False{}:
+      shelf <> rest
+
+# one more shelf
+def Ids.homes.add(+shelf: U32, +rest: List<&2, U32>) -> List<&2, U32>:
+  Ids.homes.put(Ids.wanted(shelf, rest), shelf, rest)
+
+# the shelves the notes of keys are on, each once
+def Ids.homes(keys: List<&2, U32>) -> List<&2, U32>:
+  match keys:
+    case Nil{}:
+      []
+    case Con{key, rest}:
+      Ids.homes.add(Ids.shelf(key), Ids.homes(rest))
+
+# the notes whose number is one of keys, in order
+def Ids.sift.notes(notes: List<&2, Note>, +keys: List<&2, U32>) -> List<&2, Note>:
+  match notes:
+    case Nil{}:
+      []
+    case Con{Note{+key, num, off}, rest}:
+      Ids.mine.put(Ids.wanted(key, keys), Note{key, num, off}, Ids.sift.notes(rest, keys))
+
+# a line's first word read as a number, and what comes after its first space,
+# none when it has no space
+type Opened is Data:
+  Opened{key: U32, rest: Maybe<&2, String>}
+
+# a line from line on opened, acc being the number of the digits before it, and
+# end whether the character before it was the first space
+def Ids.open(line: String, end: Bool, +acc: U32) -> Opened:
+  match line end:
+    case rest True{}:
+      Opened{acc, Some{rest}}
+    case SNil{} False{}:
+      Opened{acc, None{}}
+    case SCon{+chr, rest} False{}:
+      +space = Char.is_eq(chr, ' ')
+      Ids.open(rest, space,
+        Bool.pick(U32, space, acc, U32.add(U32.mul(acc, 10), U32.sub(Char.to_u32(chr), 48))))
+
+# the lines of a file gone through so far: the notes kept, the last first,
+# and whether the last line, "end", has come; or a line that is no note
+type Sifted is Data:
+  Sifting{kept: List<&2, Note>}
+  Ended{kept: List<&2, Note>}
+  Broken{}
+
+# a note kept ahead of the others, or broken when a number is none
+def Ids.sift.note(key: U32, num: Maybe<&2, U32>, off: Maybe<&2, U32>, kept: List<&2, Note>) -> Sifted:
+  match num off:
+    case Some{n} Some{o}:
+      Sifting{Note{key, n, o} <> kept}
+    case _ _:
+      Broken{}
+
+# the note of a number and the two words after it kept
+def Ids.sift.of(key: U32, words: List<&2, String>, kept: List<&2, Note>) -> Sifted:
+  match words:
+    case Con{num, Con{off, Nil{}}}:
+      Ids.sift.note(key, U32.read(num), U32.read(off), kept)
+    case _:
+      Broken{}
+
+# the note of a line kept when it is wanted
+def Ids.sift.put(want: Bool, key: U32, words: String, kept: List<&2, Note>) -> Sifted:
+  match want:
+    case True{}:
+      Ids.sift.of(key, String.split(words, ' '), kept)
+    case False{}:
+      Sifting{kept}
+
+# the note an opened line says kept when its number is wanted: the line is
+# read further only then
+def Ids.sift.line(line: Opened, keys: List<&2, U32>, kept: List<&2, Note>) -> Sifted:
+  match line:
+    case Opened{_key, None{}}:
+      Broken{}
+    case Opened{+key, Some{words}}:
+      Ids.sift.put(Ids.wanted(key, keys), key, words, kept)
+
+# the last line, or one of a note
+def Ids.sift.at(end: Bool, line: String, keys: List<&2, U32>, kept: List<&2, Note>) -> Sifted:
+  match end:
+    case True{}:
+      Ended{kept}
+    case False{}:
+      Ids.sift.line(Ids.open(line, False{}, 0), keys, kept)
+
+# the same of a line's first character and the others: only a line that
+# begins as "end" does is looked at twice
+def Ids.sift.from(end: Bool, chr: Char, others: String, keys: List<&2, U32>, kept: List<&2, Note>) -> Sifted:
+  match end others:
+    case True{} +more:
+      Ids.sift.at(String.eq(more, "nd"), SCon{chr, more}, keys, kept)
+    case False{} more:
+      Ids.sift.at(False{}, SCon{chr, more}, keys, kept)
+
+# one more line; nothing after the last line counts
+def Ids.sift.step(st: Sifted, line: String, keys: List<&2, U32>) -> Sifted:
+  match st line:
+    case Sifting{_kept} SNil{}:
+      Broken{}
+    case Sifting{kept} SCon{+chr, others}:
+      Ids.sift.from(Char.is_eq(chr, 'e'), chr, others, keys, kept)
+    case Ended{kept} _:
+      Ended{kept}
+    case Broken{} _:
+      Broken{}
+
+# the lines gone through one after the other
+def Ids.sift.go(lines: List<&2, String>, +keys: List<&2, U32>, st: Sifted) -> Sifted:
+  match lines:
+    case Nil{}:
+      st
+    case Con{line, rest}:
+      Ids.sift.go(rest, keys, Ids.sift.step(st, line, keys))
+
+# the notes kept, in order, or none when the last line did not come
+def Ids.sift.done(st: Sifted) -> Maybe<&2, List<&2, Note>>:
+  match st:
+    case Sifting{_kept}:
+      None{}
+    case Ended{kept}:
+      Some{List.reverse(&2, Note, kept)}
+    case Broken{}:
+      None{}
+
+# of the notes of a file, those whose number is one of keys: what
+# Ids.sift.notes leaves of Ids.read, without reading the others' lines
+# further than their number; or none when it is not there or is cut short
+def Ids.sift(text: String, keys: List<&2, U32>) -> Maybe<&2, List<&2, Note>>:
+  Ids.sift.done(Ids.sift.go(String.lines(text), keys, Sifting{[]}))
+
+# notes ahead of more, or none when either is lost
+def Ids.join(notes: Maybe<&2, List<&2, Note>>, more: Maybe<&2, List<&2, Note>>) -> Maybe<&2, List<&2, Note>>:
+  match notes more:
+    case Some{ns} Some{ms}:
+      Some{List.append(&2, Note, ns, ms)}
+    case _ _:
+      None{}
+
+# --- whether the notes will do ---
+
+# the last batch noted
+def Ids.covered(known: Known) -> U32:
+  match known:
+    case Known{covered, _notes}:
+      covered
+
+# how many lines are read one by one rather than a source's shards
+def Ids.few() -> Nat:
+  1000n
+
+# known when it will do
+def Ids.enough.if(enough: Bool, known: Known) -> Maybe<&2, Known>:
+  match enough:
+    case True{}:
+      Some{known}
+    case False{}:
+      None{}
+
+# what the notes tell when they are of the whole log, left batches being
+# after the last noted, and few enough to read the lines they name
+def Ids.enough(known: Known, left: U32) -> Maybe<&2, Known>:
+  match known:
+    case Known{covered, +notes}:
+      Ids.enough.if(Bool.and(U32.is_eq(left, 0), Nat.is_lt(List.length(&2, Note, notes), Ids.few())),
+        Known{covered, notes})

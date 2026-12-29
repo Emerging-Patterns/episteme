@@ -1,7 +1,8 @@
 # episteme/src/intake: what `episteme ingest records` makes of records a
 # caller gives as JSON lines, each one record as the log stores it
 # (Record.to_json), with `text` allowed in place of `paras`. Against a
-# source's current records, read from its shards: a record identical to
+# source's current records, those with the input's ids found in the log
+# (`Intake.known`) or all of them read from its shards: a record identical to
 # the current one with its id gives nothing; one with an id no current
 # record has is appended; one that differs from the current one is appended
 # after a removal of its id, so it becomes the current version and its
@@ -278,3 +279,33 @@ def Intake.plan(complete: Bool, +held: List<&2, R.Record>, +xs: List<&2, R.Recor
       List.append(&2, R.Record, Intake.ones(held, xs), Intake.lacks(held, xs))
     case False{}:
       Intake.ones(held, xs)
+
+# --- the current records an input names ---
+
+# a source's current record ahead of the others, a removal none; None when
+# the record is another source's
+def Intake.known.put(
+  mine: Bool,
+  gone: Bool,
+  rec: R.Record,
+  rest: Maybe<&2, List<&2, R.Record>>
+) -> Maybe<&2, List<&2, R.Record>>:
+  match mine gone rest:
+    case True{} True{} recs:
+      recs
+    case True{} False{} Some{recs}:
+      Some{rec <> recs}
+    case _ _ _:
+      None{}
+
+# a source's current records of some ids, from the last record the log has of
+# each, if any. None when one of these is another source's: the source may
+# have an earlier one still
+def Intake.known(+src: String, lasts: List<&2, Maybe<&2, R.Record>>) -> Maybe<&2, List<&2, R.Record>>:
+  match lasts:
+    case Nil{}:
+      Some{[]}
+    case Con{None{}, rest}:
+      Intake.known(src, rest)
+    case Con{Some{+rec}, rest}:
+      Intake.known.put(String.eq(Intake.source(rec), src), L.Live.gone(rec), rec, Intake.known(src, rest))

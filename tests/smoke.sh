@@ -12,7 +12,8 @@
 # and without --since), its telemetry line and eval without readers, and
 # changes and removals (a changed record keeps its place), an id that is
 # none, records on a pipe, and ids that name no source, found by their notes
-# or without them. Each ingest case ends with no id twice in the log,
+# or without them, and by an ingest that has them again. Each ingest case ends
+# with no id twice in the log,
 # but the records', whose changes reuse ids, and
 # shards byte for byte as a reshard writes them. EPISTEME
 # names the binary (default bin/episteme, built with
@@ -627,8 +628,33 @@ for lost in 'rm' 'truncate -s 0' 'truncate -s -9'; do
   said "shelves after $lost"
   [ "$(shown n77 n8101 | grep -v '^###* ')" = "$(echo '#1: Note 77.'; none n8101)" ] || fail "records of many after $lost: $(shown n77 n8101)"
 done
+# records are compared with what the notes find of them as with the shards,
+# which a run reads when a shelf is lost: the same one, a changed one, one
+# removed before, one that moved to another source and one in both, and new
+# ones, of three sources
+rm -rf "$ids"; cp -r "$work/ids.shelves" "$ids"
+{ sed -n 77p "$work/n.jsonl"; say n78 chat:c 'Note 78 changed.'; say n8101 chat:c 'Note 8101.'; say m1 chat:a 'The first.'
+  say m4 chat:a 'The fourth again.'; say m5 chat:a 'The fifth is back.'; say m9 chat:a 'The ninth.'
+  say m5 chat:b 'The fifth moved.'; say m8 chat:b 'The eighth changed.'; } > "$work/m9.jsonl"
+for how in notes shards; do cp -r "$EPISTEME_HOME" "$work/by-$how"; done
+truncate -s 0 "$work/by-shards/ids"/[0-9]*
+for how in notes shards; do
+  for run in 1 2; do EPISTEME_HOME=$work/by-$how "$bin" ingest records "$work/m9.jsonl"; done > "$work/by-$how.txt"
+done
+printf 'chat:c: 3 records\nchat:a: 4 records\nchat:b: 2 records\nchat:c: 0 records\nchat:a: 0 records\nchat:b: 0 records\n' > "$work/by.txt"
+for how in notes shards; do diff "$work/by.txt" "$work/by-$how.txt" || fail "records compared by the $how"; done
+for part in log shards; do diff -r "$work/by-notes/$part" "$work/by-shards/$part" || fail "the $part of records compared by the notes and by the shards"; done
+# and none of the shards packed before is read for new records and known ones
+full=$(ls -d "$EPISTEME_HOME"/shards/*/chat:c)
+[ "$(ls "$full" | grep -c '^[0-9]')" -gt 5 ] || fail "too few shards: $(ls "$full")"
+{ sed -n 77p "$work/n.jsonl"; say n8102 chat:c 'Note 8102.'; } > "$work/m10.jsonl"
+chmod 000 "$full"/[0-9]*
+[ "$("$bin" ingest records "$work/m10.jsonl")" = "chat:c: 1 records" ] || fail "new records beside known ones"
+chmod 644 "$full"/[0-9]*
+said "records compared by the notes"
+cp -r "$ids" "$work/ids.last"
 "$bin" ingest --reshard > /dev/null 2>&1
 said "notes written again"
-[ "$(cat "$ids"/[0-9]* "$ids/noted" | grep ' .* ' | sort)" = "$(cat "$work/ids.shelves"/* | grep ' .* ' | sort)" ] || fail "a reshard gave other notes"
+[ "$(cat "$ids"/[0-9]* "$ids/noted" | grep ' .* ' | sort)" = "$(cat "$work/ids.last"/* | grep ' .* ' | sort)" ] || fail "a reshard gave other notes"
 
 echo "smoke: ok"
