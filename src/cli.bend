@@ -104,7 +104,8 @@ def Cli.stat.sources(srcs: List<&2, String>, sts: List<&2, Stat>) -> List<&2, St
     case Con{src, rest}:
       Cli.stat.sources(rest, Cli.stat.put(sts, src, 0, 0, 1))
 
-# the counts as lines, one per source
+# the counts as lines, one per source. The lines after one are not put in a
+# String.concat, which would copy them once more for every line before them.
 def Cli.stat.lines(sts: List<&2, Stat>) -> String:
   match sts:
     case Nil{}:
@@ -112,8 +113,8 @@ def Cli.stat.lines(sts: List<&2, Stat>) -> String:
     case Con{st, rest}:
       match st:
         case Stat{source, records, paras, shards}:
-          String.concat([source, " ", U32.show(records), " ", U32.show(paras),
-            " ", U32.show(shards), "\n", Cli.stat.lines(rest)])
+          source ++ " " ++ U32.show(records) ++ " " ++ U32.show(paras)
+            ++ " " ++ U32.show(shards) ++ "\n" ++ Cli.stat.lines(rest)
 
 # the counts of shards added
 def Cli.stat.shards(ss: List<&2, S.Shard>, sts: List<&2, Stat>) -> List<&2, Stat>:
