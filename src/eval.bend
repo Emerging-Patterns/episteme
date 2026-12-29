@@ -37,7 +37,7 @@ import ./read.bend as Rd
 import ./score.bend as Sc
 import ./store.bend as St
 import ./ask.bend as A
-import ezsys@0.2.0.0/main.bend as Sys
+import ezsys@0.4.0.0/main.bend as Sys
 import ezjson@1.5.0.0/main.bend as Json
 import ezjson@1.5.0.0/src/value.bend as Value
 

@@ -65,7 +65,7 @@ import ezjson@1.5.0.0/src/value.bend as Value
 import ezmcp@0.8.0.0/main.bend as Mcp
 import ezmcp@0.8.0.0/src/rpc.bend as Rpc
 import ezmcp@0.8.0.0/src/server.bend as Server
-import ezsys@0.2.0.0/main.bend as Sys
+import ezsys@0.4.0.0/main.bend as Sys
 import shake@0.10.0.0/main.bend as Shake
 
 # the counts of lights added
