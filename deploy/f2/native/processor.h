@@ -259,7 +259,7 @@ struct Bins {
 };
 static Bins BINS;
 
-template <class Bin> static void bins(long, const uint8_t *joint, int bytes, const Bin *bin, int K, const __half *C) {
+template <class Bin> static void coef_k(dim3, const uint8_t *joint, int bytes, const Bin *bin, int K, const __half *C) {
     if (K > Bins::MOST) abort();  // a row has 1,536 places, so no book has more
     BINS.C = C, BINS.joint = joint, BINS.bytes = bytes, BINS.K = K;
     for (int i = 0; i < K; i += 8) {
@@ -344,8 +344,8 @@ static void booked(long T, const __half *back, __half *y) {
     BINS.C = nullptr;
 }
 
-/* rows_k for T tokens, eight places at a time and to the same bits */
-static void finished(long T, __half *y, const __half *mean, const __half *rms, const float *cos, const float *sin, int) {
+/* eight places at a time and to the same bits */
+static void rows_k(dim3, __half *y, const __half *mean, const __half *rms, const float *cos, const float *sin, int T) {
     auto half = [](__m256 x) { return _mm256_cvtps_ph(x, _MM_FROUND_TO_NEAREST_INT); };
     auto rounded = [&](__m256 x) { return _mm256_cvtph_ps(half(x)); };
 #pragma omp parallel for schedule(dynamic, 64)
@@ -434,21 +434,25 @@ static void get(const char *p, cudaDataType type, int n, float *to) {
     _mm256_storeu_ps(last, eight(end, type));
     memcpy(to + i, last, (n - i) * 4);
 }
+static __forceinline__ __m128i eight(__m256 v, cudaDataType type) {
+    if (type == CUDA_R_16F) return _mm256_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT);
+    // to nearest, ties to even, as f2pass.cu's f2bf
+    const __m256i u = _mm256_castps_si256(v), odd = _mm256_and_si256(_mm256_srli_epi32(u, 16), _mm256_set1_epi32(1));
+    const __m256i r = _mm256_srli_epi32(_mm256_add_epi32(u, _mm256_add_epi32(odd, _mm256_set1_epi32(0x7fff))), 16);
+    return _mm_packus_epi32(_mm256_castsi256_si128(r), _mm256_extracti128_si256(r, 1));
+}
 static void put(const float *from, int n, cudaDataType type, char *p) {
     if (type == CUDA_R_32F) {
         memcpy(p, from, n * 4);
         return;
     }
-    for (int i = 0; i < n; i += 8) {
-        alignas(32) float v[8] = {};
-        uint16_t h[8];
-        memcpy(v, from + i, std::min(8, n - i) * 4);
-        if (type == CUDA_R_16F)
-            _mm_storeu_si128((__m128i *)h, _mm256_cvtps_ph(_mm256_load_ps(v), _MM_FROUND_TO_NEAREST_INT));
-        else  // to nearest, ties to even, as f2pass.cu's f2bf
-            for (int j = 0; j < 8; j++) h[j] = (uint16_t)((__float_as_uint(v[j]) + 0x7fffu + (__float_as_uint(v[j]) >> 16 & 1u)) >> 16);
-        memcpy(p + i * 2, h, std::min(8, n - i) * 2);
-    }
+    int i = 0;
+    for (; i + 8 <= n; i += 8) _mm_storeu_si128((__m128i *)(p + i * 2), eight(_mm256_loadu_ps(from + i), type));
+    if (i == n) return;
+    float end[8] = {};
+    memcpy(end, from + i, (n - i) * 4);
+    const __m128i last = eight(_mm256_loadu_ps(end), type);
+    memcpy(p + i * 2, &last, (n - i) * 2);
 }
 
 /* eight rows of eight floats turned over their diagonal, to every other eight of to */

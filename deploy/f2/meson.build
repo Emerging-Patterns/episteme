@@ -37,12 +37,14 @@ if add_languages('cuda', required: false, native: false)
 endif
 
 # For the processor: the same source, made into C++ by processor.py over the
-# header that stands for the card's (native/processor.h)
+# header that stands for the card's (native/processor.h), some of its kernels as
+# native/rows.h writes them
 if host_machine.cpu_family() == 'x86_64'
   shared_module('f2pass-cpu',
     custom_target('f2pass.cpp',
       input: ['native/processor.py', 'native/f2pass.cu'],
       output: 'f2pass.cpp',
+      depend_files: 'native/rows.h',
       command: [py, '@INPUT0@', '@INPUT1@', '@OUTPUT@']),
     name_prefix: 'lib',
     include_directories: 'native',
