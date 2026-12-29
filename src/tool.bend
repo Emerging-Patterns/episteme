@@ -13,8 +13,8 @@
 # guarantees are ezjson's own; `tests/serve.sh` checks both shapes of each.
 import Base
 import ./filter.bend as F
-import ezjson@1.5.0.0/main.bend as Json
-import ezjson@1.5.0.0/src/value.bend as Value
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
 
 # an ask call's question, its filter, its since value, the authors it
 # names and its depth value

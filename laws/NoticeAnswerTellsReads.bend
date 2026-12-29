@@ -39,8 +39,8 @@
 import Base
 import ../src/read.bend as Rd
 import ./defs/ReadOk.bend as D1
-import ezjson@1.5.0.0/main.bend as Json
-import ezjson@1.5.0.0/src/value.bend as Value
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
 
 # a read ahead of the reads told after it, or None when those are not told
 def ahead(rd: Rd.Read, more: Maybe<&2, List<&2, Rd.Read>>) -> Maybe<&2, List<&2, Rd.Read>>:

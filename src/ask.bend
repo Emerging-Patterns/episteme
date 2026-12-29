@@ -183,7 +183,7 @@ import ./store.bend as St
 import ./pool.bend as Pl
 import ./reader.bend as Rr
 import ./telemetry.bend as T
-import ezjson@1.5.0.0/src/value.bend as Value
+import ezjson@1.6.0.0/src/value.bend as Value
 import ezsys@0.4.0.0/main.bend as Sys
 
 # the shards ss numbered num, num + 1, ... in order: one run reads shards

@@ -63,11 +63,11 @@ import ./src/gold.bend as G
 import ./src/eval.bend as Ev
 import ./src/tool.bend as T
 import ./src/cli.bend as Cl
-import ezjson@1.5.0.0/main.bend as Json
-import ezjson@1.5.0.0/src/value.bend as Value
-import ezmcp@0.8.0.0/main.bend as Mcp
-import ezmcp@0.8.0.0/src/rpc.bend as Rpc
-import ezmcp@0.8.0.0/src/server.bend as Server
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
+import ezmcp@0.13.0.0/main.bend as Mcp
+import ezmcp@0.13.0.0/src/rpc.bend as Rpc
+import ezmcp@0.13.0.0/src/server.bend as Server
 import ezsys@0.4.0.0/main.bend as Sys
 import shake@0.10.0.0/main.bend as Shake
 

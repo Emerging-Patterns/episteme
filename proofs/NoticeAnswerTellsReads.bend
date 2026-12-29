@@ -2,8 +2,8 @@
 import Base
 import ../src/read.bend as Rd
 import ../laws/defs/ReadOk.bend as D1
-import ezjson@1.5.0.0/main.bend as Json
-import ezjson@1.5.0.0/src/value.bend as Value
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
 import ../laws/NoticeAnswerTellsReads.bend as Laws
 
 # a read put ahead of told reads is the specification's
