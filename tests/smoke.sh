@@ -524,6 +524,14 @@ grep -q '^episteme: skipped long@2: ' "$work/err.txt" || fail "the record passed
 grep -q "^${long}abc " "$work/out.txt" && ! grep -q "abcd\|not packed" "$work/out.txt" || fail "sources after it: $(cat "$work/out.txt")"
 [ "$("$bin" show long@3 | tail -n 1)" = '#1: After it.' ] || fail "the record after it is not packed"
 fresh 8000 "a source that cannot be a directory"
+# and one whose time is 24 characters to a Z, but no time: it would sort
+# before or after every other, and --since keep or drop it wrongly
+for ts in '29/12/2026 07:01:02.123Z' '2026-12-29 07:01:02.123Z' '2026-12-29T7:01:02.1234Z'; do
+  n=$(batches); rec 'note:x@four' "$ts" note:x 'Fine.' > "$work/bad.jsonl"
+  rc=0; "$bin" ingest records "$work/bad.jsonl" > /dev/null 2> "$work/err.txt" || rc=$?
+  [ "$rc" = 1 ] && grep -q 'line 1 is no record' "$work/err.txt" || fail "the time $ts: exit $rc, $(cat "$work/err.txt")"
+  [ "$(batches)" = "$n" ] || fail "the time $ts appended a batch"
+done
 # show reads only the shards of the source an id names: with a log batch
 # unreadable it still finds a record, and still says a removed one is gone
 chmod 000 "$log/00000001.jsonl"

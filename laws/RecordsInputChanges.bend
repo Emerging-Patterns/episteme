@@ -1,7 +1,8 @@
 # Records given as input change the store only where they differ from it:
 # an identical record appends nothing, a changed or new one becomes its id's
 # current version, and with `--complete` a source keeps no record the input
-# lacks.
+# lacks. A line whose time is not of the form YYYY-MM-DDTHH:MM:SS.mmmZ is no
+# record, so the order of times as texts is their order.
 #
 # `episteme ingest records` reads JSON lines, each one record as the log
 # stores it (`Record.to_json`, with `text` allowed in place of `paras`), and
@@ -31,6 +32,21 @@ import ../src/record.bend as R
 import ../src/live.bend as L
 import ../src/intake.bend as I
 import ./defs/InputRecords.bend as D1
+import ./defs/ListMembership.bend as D2
+import ./defs/Specification.bend as D3
+
+# LAW: every record read from the input's lines fits the log and has a time
+# of four digits, two and two between -, a T, two, two and two between :, a
+# dot, three and a Z
+law input_timed:
+  for ls: List<&2, String>
+  for num: U32
+  for recs: List<&2, R.Record>
+  for +r: R.Record
+  for e: {I.Intake.lines(ls, num) == Done{recs} : Result<&2, &2, U32, List<&2, R.Record>>}
+  for h: D2.Elem(R.Record, r, recs)
+  Pair({R.Record.fits(r) == True{} : Bool},
+    {D1.digits_as_0(D3.rec.ts(r)) == "0000-00-00T00:00:00.000Z" : String})
 
 # LAW: the last records of the input are those whose id no later one has
 law input_last:
