@@ -179,22 +179,33 @@ def show.file(got: Maybe<&2, Cl.Cut>) -> IO(Cl.Shown):
         res : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
         show.opened(res, U32.to_nat(Maybe.default(&2, U32, U32.read(num), 0)), path)
 
-# run `git --no-lazy-fetch -C <repo> show --stat --patch --end-of-options
+# run `git --no-lazy-fetch -C <repo> show --stat <more> --end-of-options
 # <hash>`, so a hash is never read as an option and a partial clone never
-# fetches, up to 256 MiB of output and a minute
-def git.show(repo: String, hash: String) -> IO(Result<&1, &1, U32 & String, U32 & (String & String)>):
-  Process.run("git", ["--no-lazy-fetch", "-C", repo, "show", "--stat", "--patch", "--end-of-options", hash], "",
-    268435456, 60000)
+# fetches, for up to a minute and as much output as show has room for
+def git.show(repo: String, more: String, hash: String) -> IO(Result<&1, &1, U32 & String, U32 & (String & String)>):
+  Process.run("git", ["--no-lazy-fetch", "-C", repo, "show", "--stat", more, "--end-of-options", hash], "",
+    Cl.Cli.room(), 60000)
+
+# a commit's files and its patch; or its files alone, when the patch had no
+# room
+def show.patch(got: Maybe<&2, Cl.Shown>, +repo: String, +hash: String) -> IO(Cl.Shown):
+  match got:
+    case Some{shown}:
+      IO.pure(Cl.Shown, shown)
+    case None{}:
+      do IO<Cl.Shown>:
+        res : Result<&1, &1, U32 & String, U32 & (String & String)> <- git.show(repo, "--stat", hash)
+        return Cl.Cli.files(Cl.Cli.ran(res), repo, hash)
 
 # `git show --stat --patch` of git:<repo>@<hash>
 def show.git(got: Maybe<&2, Cl.Cut>) -> IO(Cl.Shown):
   match got:
     case None{}:
       IO.pure(Cl.Shown, Cl.Shown{"", "episteme: a git pointer is git:<repo>@<hash>"})
-    case Some{Cl.Cut{repo, hash}}:
+    case Some{Cl.Cut{+repo, +hash}}:
       do IO<Cl.Shown>:
-        res : Result<&1, &1, U32 & String, U32 & (String & String)> <- git.show(repo, hash)
-        return Cl.Cli.ran(res)
+        res : Result<&1, &1, U32 & String, U32 & (String & String)> <- git.show(repo, "--patch", hash)
+        show.patch(Cl.Cli.fits(res), repo, hash)
 
 # the pointer by its kind
 def show.ptr.if(file: Bool, git: Bool, +ptr: String) -> IO(Cl.Shown):

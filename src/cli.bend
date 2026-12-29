@@ -292,6 +292,29 @@ def Cli.ran(res: Result<&1, &1, U32 & String, U32 & (String & String)>) -> Shown
     case Done{(_code, (out, err))}:
       Shown{out, err}
 
+# the most bytes of a command's output that show holds. A character takes
+# some sixty bytes of memory on its way out, and a server shows for several
+# callers at once
+def Cli.room() -> U32:
+  4194304
+
+# what a show writes for a command, or None when it was stopped because its
+# output was more than there is room for: 27 is EFBIG
+def Cli.fits(res: Result<&1, &1, U32 & String, U32 & (String & String)>) -> Maybe<&2, Shown>:
+  match res:
+    case Fail{(+code, +why)}:
+      Bool.pick(Maybe<&2, Shown>, U32.is_eq(code, 27), None{}, Some{Cli.ran(Fail{(code, why)})})
+    case Done{got}:
+      Some{Cli.ran(Done{got})}
+
+# what a show writes in place of a commit's patch that had no room: the
+# list of its files, and how to see the patch
+def Cli.files(sh: Shown, repo: String, hash: String) -> Shown:
+  match sh:
+    case Shown{out, err}:
+      Shown{out, String.concat([err, "episteme: the patch is over ", U32.show(U32.div(Cli.room(), 1048576)),
+        " MiB, so only its files are listed; git -C ", repo, " show ", hash, " prints it"])}
+
 # strings as JSON strings
 def Cli.strs(xs: List<&2, String>) -> List<&2, Value.Json>:
   match xs:
