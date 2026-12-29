@@ -56,8 +56,10 @@
 # (laws/ShowReadsRunFiles.bend); then a blank line
 # and `Read.footer`, its wall time from the start of the command, the line
 # `Answer.left` of how many labels the since and the authors left out, when
-# some were, and, when the log had batches the shards do not hold yet, the line `Packed.left` of
-# how many (laws/QuestionsRunWhileIngestWrites.bend). With
+# some were, the line `Filter.unmet.line` of the parts of the filter that
+# select no source, when some do not (laws/FilterSaysWhatItMissed.bend), and,
+# when the log had batches the shards do not hold yet, the line `Packed.left`
+# of how many (laws/QuestionsRunWhileIngestWrites.bend). With
 # `--json` it prints one object `{"excerpts": [{"id", "source", "ts",
 # "author", "paras": [[n, start, end, text]]}], "reads": [Read...]}` of the
 # narrowed reads and their excerpts, and the footer on stderr; it writes no
@@ -784,6 +786,14 @@ type Ran is Data:  # noqa: L001 IO shell type: no law can import this module (fo
   Ran{states: Maybe<&2, Value.Json>, all: List<&2, S.Shard>, ap: List<&2, Nat>, hits: List<&2, S.Shard>,
     hp: List<&2, Nat>, names: List<&2, Rd.Name>, res: Result<&2, &2, Refusal, An.Got>}
 
+# the sources of each shard
+def Ask.sources(ss: List<&2, S.Shard>) -> List<&2, List<&2, String>>:
+  match ss:
+    case Nil{}:
+      []
+    case Con{S.Shard{_n, _items, sources, _chars, _frozen}, rest}:
+      sources <> Ask.sources(rest)
+
 # the run of reads that came back beside what telemetry needs
 def Ask.ran(
   reads: Reads,
@@ -798,6 +808,13 @@ def Ask.ran(
   match reads:
     case Reads{got, +hits, _gone, Rd.Aside{note, states}}:
       Ran{states, all, ap, hits, hp, names, Ask.ended(Ask.came(got, hits, cfg, since, who, names), note)}
+
+# a run whose footer names the parts of its filter that select no source
+def Ask.unmet(ran: Ran, filter: List<&2, F.Sel>) -> Ran:
+  match ran:
+    case Ran{states, +all, ap, hits, hp, names, res}:
+      Ran{states, all, ap, hits, hp, names,
+        Ask.ended(res, F.Filter.unmet.line(F.Filter.unmet(filter, Ask.sources(all))))}
 
 # the reads rs of the shards, one per shard in the shards' order, with the
 # earlier askings of the question passed over
@@ -879,8 +896,8 @@ def Ask.once(
     +reads : Reads <- Ask.read(Ask.number(ss, 1), kept, Ask.pool(cfg), names, question, who, Ask.depth(cfg),
       since)
     +ps : List<&2, Nat> = Ask.counts(kept)
-    return Tried{Ask.gone(reads), Ask.broke(reads), Ask.ran(Ask.passed(Ask.held(reads, ps), question),
-      Ask.shards(ls), Ask.counts(ls), ps, cfg, since, who, names)}
+    return Tried{Ask.gone(reads), Ask.broke(reads), Ask.unmet(Ask.ran(Ask.passed(Ask.held(reads, ps), question),
+      Ask.shards(ls), Ask.counts(ls), ps, cfg, since, who, names), filter)}
 
 # the run of an asking
 def Ask.ran.of(tried: Tried) -> Ran:

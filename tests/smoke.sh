@@ -295,6 +295,12 @@ rc=0; "$bin" ask --filter notes: --filter notes:all/ "q" 2> "$work/err.txt" || r
 grep -q 'name one notebook' "$work/err.txt" || fail "no configured refusal: $(cat "$work/err.txt")"
 "$bin" ask --filter book:none/ "q" > "$work/out.txt" || fail "ask over no shard failed"
 grep -q '^shards: 0 read, 0 failed$' "$work/out.txt" || fail "no footer for no shard: $(cat "$work/out.txt")"
+# a part of the filter that selects no source is said, and one that selects
+# one is not, though a since leaves none of its shards
+missed() { grep '^no source matches ' "$work/out.txt" || true; }
+[ "$(missed)" = 'no source matches book:none/; run "episteme sources" to list them' ] || fail "a filter with no source: $(cat "$work/out.txt")"
+"$bin" ask --filter "book:tiny/, book:tiny" --filter book:none/ --since 2999-01-01 "q" > "$work/out.txt" || fail "ask over two sources that are none failed"
+[ "$(missed)" = 'no source matches book:tiny, book:none/; run "episteme sources" to list them' ] || fail "two sources that are none: $(cat "$work/out.txt")"
 # --since: a malformed value exits 2 with its refusal; a since after every
 # record reads no shard and asks no reader
 rc=0; "$bin" ask --filter book:tiny/ --since 2026-1-24 "q" 2> "$work/err.txt" || rc=$?
@@ -303,6 +309,7 @@ grep -q '^episteme: --since takes YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS.mmmZ, not 20
   || fail "no --since refusal: $(cat "$work/err.txt")"
 "$bin" ask --filter book:tiny/ --since 2999-01-01 "q" > "$work/out.txt" || fail "ask since after every record failed"
 grep -q '^shards: 0 read, 0 failed$' "$work/out.txt" || fail "a since after every record read: $(cat "$work/out.txt")"
+[ -z "$(missed)" ] || fail "a source the filter selects is said to be none: $(cat "$work/out.txt")"
 "$bin" ask --filter book:tiny/ --since 2999-01-01 --author "noah, agent" "q" > "$work/out.txt" || fail "ask with --author failed"
 grep -q '^shards: 0 read, 0 failed$' "$work/out.txt" || fail "ask with --author over no shard read: $(cat "$work/out.txt")"
 # eval without readers: a question whose filter hits no shard scores 0 of

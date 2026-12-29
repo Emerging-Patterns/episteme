@@ -27,6 +27,7 @@ import ./proofs/FilterComesBeforeTheBudget.bend as PFilterComesBeforeTheBudget
 import ./proofs/FilterHitsChosenSources.bend as PFilterHitsChosenSources
 import ./proofs/FilterParseSplitsAndTrims.bend as PFilterParseSplitsAndTrims
 import ./proofs/FilterRefusesCoveredSelectors.bend as PFilterRefusesCoveredSelectors
+import ./proofs/FilterSaysWhatItMissed.bend as PFilterSaysWhatItMissed
 import ./proofs/FinalFeedNotInParagraph.bend as PFinalFeedNotInParagraph
 import ./proofs/FooterNamesFailedShards.bend as PFooterNamesFailedShards
 import ./proofs/FreezingIsStable.bend as PFreezingIsStable

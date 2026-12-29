@@ -21,6 +21,7 @@
 # laws/ShardsCoverEveryParagraph.bend (shards),
 # laws/ShardHoldsOneSource.bend (shards split by source),
 # laws/FilterHitsChosenSources.bend (the filter),
+# laws/FilterSaysWhatItMissed.bend (a part of it that selects no source),
 # laws/SinceKeepsRecentShards.bend (--since),
 # laws/FilterComesBeforeTheBudget.bend (what --since and --author leave out),
 # laws/ResolveKeepsNamedParagraphs.bend (excerpts),
@@ -75,6 +76,7 @@ import ./laws/FilterComesBeforeTheBudget.bend as FilterComesBeforeTheBudget
 import ./laws/FilterHitsChosenSources.bend as FilterHitsChosenSources
 import ./laws/FilterParseSplitsAndTrims.bend as FilterParseSplitsAndTrims
 import ./laws/FilterRefusesCoveredSelectors.bend as FilterRefusesCoveredSelectors
+import ./laws/FilterSaysWhatItMissed.bend as FilterSaysWhatItMissed
 import ./laws/FinalFeedNotInParagraph.bend as FinalFeedNotInParagraph
 import ./laws/FooterNamesFailedShards.bend as FooterNamesFailedShards
 import ./laws/FreezingIsStable.bend as FreezingIsStable

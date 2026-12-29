@@ -103,12 +103,15 @@ FILTERS = itertools.cycle(["s/", ",".join(["s/shrinks", "s/grows", "s/changes", 
 
 
 def answer(home):
-    """a question's exit code, its stderr and its paragraphs by source"""
+    """a question's exit code, its stderr and its paragraphs by source. The
+    line for named sources that are not there is left out: whether a question
+    has one is for its filter to say, and the filters differ"""
     ran = episteme(home, "ask", "--json", "--filter", next(FILTERS), home + " which lines hold the word")
     got = collections.defaultdict(list)
     for e in json.loads(ran.stdout)["excerpts"] if ran.stdout else []:
         got[e["source"]].append((e["id"], json.dumps(e["paras"])))
-    return ran.returncode, ran.stderr, dict(got)
+    err = "".join(l for l in ran.stderr.splitlines(True) if not l.startswith("no source matches "))
+    return ran.returncode, err, dict(got)
 
 
 def listed(home):
