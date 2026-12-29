@@ -55,6 +55,7 @@
 #include <cstring>
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -937,7 +938,7 @@ static const char *PNAMES[P_COUNT] = {"setup", "norm", "dense", "conv", "delta: 
 
 struct F2 {
     File file;
-    const bf16 *embed = nullptr;
+    std::unique_ptr<bf16[]> embed;  // [words][1024]
     Layer layer[LAYERS];
     // a tail pass's own weights, when a file of them was given (f2_tail_weights): each layer as the model's, but for
     // the projections that file holds. A shard is read (prefill) with the model's own, so a kept state is the same
@@ -1244,7 +1245,13 @@ static bool load(F2 *c, const char *path) {
     const File &f = c->file;
     Tensor e;
     if (!f.find("model.language_model.embed_tokens.weight", e) || e.dtype != "BF16") return fail("no embeddings", 0);
-    c->embed = (const bf16 *)e.data;
+    // the embeddings in memory of their own, read in one go: from the file's mapping a shard's rows came a page and a
+    // seek at a time whenever the system had dropped them, one to seven seconds a shard on a hard disk
+    const size_t bytes = e.count() * 2, lead = (uintptr_t)e.data % 4096;
+    c->embed.reset(new bf16[e.count()]);
+    madvise((void *)(e.data - lead), bytes + lead, MADV_WILLNEED);
+    memcpy(c->embed.get(), e.data, bytes);
+    madvise((void *)(e.data - lead), bytes + lead, MADV_DONTNEED);
     auto all = [](const std::string &n) { return std::make_pair(n, std::make_pair(0L, -1L)); };
     auto plus1 = [](float w) { return 1.f + w; };
     auto same = [](float w) { return w; };
@@ -1431,7 +1438,7 @@ static bool tail(F2 *c, int B, const F2State *st, int N, const int *ids, const i
                 fl[R * 32 + ((size_t)b * N + n) * 32 + j] = rbf(sinf(ang));
             }
     std::vector<bf16> emb((size_t)N * HID);
-    for (int n = 0; n < N; n++) memcpy(&emb[(size_t)n * HID], c->embed + (size_t)ids[n] * HID, HID * 2);
+    for (int n = 0; n < N; n++) memcpy(&emb[(size_t)n * HID], &c->embed[(size_t)ids[n] * HID], HID * 2);
     // the device's tables: ints, floats, and the states' pointers (and the steps of their rows)
     std::vector<int> ints;
     auto put = [&](const std::vector<int> &v) {
@@ -1702,7 +1709,7 @@ static bool prefill(F2 *c, const F2Fill *f) {
     std::vector<float> fl((size_t)T * 64);
     std::vector<int> src((size_t)most * KS);
     for (int t = 0; t < T; t++) {
-        memcpy(&emb[(size_t)t * HID], c->embed + (size_t)f->ids[t] * HID, HID * 2);
+        memcpy(&emb[(size_t)t * HID], &c->embed[(size_t)f->ids[t] * HID], HID * 2);
         for (int j = 0; j < 32; j++) {
             float ang = (float)t * c->invf[j];
             fl[(size_t)t * 32 + j] = rbf(cosf(ang));
