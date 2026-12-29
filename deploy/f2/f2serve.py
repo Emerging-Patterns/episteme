@@ -1104,8 +1104,10 @@ def notice(question, names, who=(), depth=None):
     their states, and each held shard's read (told), in the names' order.
     Lacking when the store holds only some of them, as one does that was
     packed since the question listed its shards: nothing is ranked then"""
+    names = [(nm["source"], int(nm["n"])) for nm in names]
+    STORE.ahead([STORE.files(*nm) for nm in names])  # with no lock held: most of the disk's time is spent here
     with META:
-        found = [((nm["source"], int(nm["n"])), STORE.shard(nm["source"], int(nm["n"]))) for nm in names]
+        found = [(nm, STORE.shard(*nm)) for nm in names]
     found = [(nm, s) for nm, s in found if s]
     if 0 < len(found) < len(names):
         raise Lacking("the store holds %d of the run's %d shards" % (len(found), len(names)))

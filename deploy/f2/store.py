@@ -39,16 +39,15 @@ def render(d, path):
     parts, spans, authors, at = [], [], [], 0
     for k, it in enumerate(d["items"]):
         rec = it["rec"]
-        s = "== %s | %s | %s | %s\n" % (rec["source"], rec["ts"], rec["author"], rec["id"])
+        head = "%s== %s | %s | %s | %s\n" % ("\n" if k else "", rec["source"], rec["ts"], rec["author"], rec["id"])
+        parts.append(head)
+        at += len(head)
         for (_n, _a, _b, t) in rec["paras"][it["from"] - 1: it["upto"]]:
-            line = "[p%d] %s" % (len(spans) + 1, t)
-            spans.append((at + len(s), at + len(s) + len(line), len(t)))
+            line = "[p%d] %s\n" % (len(spans) + 1, t)
+            parts.append(line)
+            spans.append((at, at + len(line) - 1, len(t)))
             authors.append(rec["author"])
-            s += line + "\n"
-        if k + 1 < len(d["items"]):
-            s += "\n"
-        parts.append(s)
-        at += len(s)
+            at += len(line)
     return {"path": path, "n": d["n"], "text": "".join(parts), "spans": spans, "authors": authors}
 
 
@@ -75,32 +74,61 @@ class Store:
         self.root = None  # shard_dir() as last read: read again for a shard it lacks, the settings may have changed
         self.kept = collections.OrderedDict()  # path -> ((size, time of change), the shard as read)
 
+    def files(self, source, n):
+        """where the source's shard numbered n may lie: its frozen <n>.json, else its open tail"""
+        self.root = self.root or shard_dir()
+        d = "%s/%s/" % (self.root, source_dir(source))
+        return d + "%08d.json" % n, d + "tail.json"
+
+    def ahead(self, shards):
+        """of each shard, given by the files it may lie in (files), the first
+        that is there asked of the disk, but for those kept as read, and
+        none waited for. Asked for all at once, the disk reads them in the
+        order they lie, those side by side in one go, while they are taken
+        one by one after this (at)"""
+        for paths in shards:
+            for p in paths:
+                if p in self.kept:
+                    break
+                try:
+                    fd = os.open(p, os.O_RDONLY)
+                except OSError:
+                    continue
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_WILLNEED)
+                os.close(fd)
+                break
+
     def shard(self, source, n):
         """the source's shard numbered n (its frozen <n>.json, else its open
         tail while that has the number; a tail frozen between the two looks is
         in <n>.json by then, and the new tail is another shard)"""
-        got = self.held(source, n) if self.root else None
+        got = self.held(source, n)
         if got is None:
             self.root = shard_dir()
             got = self.held(source, n)
         return got
 
     def held(self, source, n):
-        d = "%s/%s/" % (self.root, source_dir(source))
-        for name in ("%08d.json" % n, "tail.json", "%08d.json" % n):
-            try:
-                st = os.stat(d + name)
-            except OSError:
-                continue
-            at = (st.st_size, st.st_mtime_ns)
-            if self.kept.get(d + name, (None,))[0] != at:
-                self.kept[d + name] = (at, read(d + name))
-                while len(self.kept) > KEPT:
-                    self.kept.popitem(last=False)
-            self.kept.move_to_end(d + name)
-            if self.kept[d + name][1]["n"] == n:
-                return self.kept[d + name][1]
+        frozen, tail = self.files(source, n)
+        for path in (frozen, tail, frozen):
+            sh = self.at(path)
+            if sh and sh["n"] == n:
+                return sh
         return None
+
+    def at(self, path):
+        """the shard in the file at path, None when there is no such file"""
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        stamp = (st.st_size, st.st_mtime_ns)
+        if self.kept.get(path, (None,))[0] != stamp:
+            self.kept[path] = (stamp, read(path))
+            while len(self.kept) > KEPT:
+                self.kept.popitem(last=False)
+        self.kept.move_to_end(path)
+        return self.kept[path][1]
 
 
 def messages(text, question):
