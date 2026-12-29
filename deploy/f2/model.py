@@ -46,7 +46,7 @@ from names import DIR, BOOK_PATH, BOOK_ID, PLAIN, VERSION
 
 import f2pass
 
-if f2pass.ABI != 13:  # the package in the environment was built from another version of native/
+if f2pass.ABI != 14:  # the package in the environment was built from another version of native/
     raise RuntimeError("f2pass in this environment is not this code's: run `uv sync --no-editable` in %s" % os.path.dirname(os.path.abspath(__file__)))
 
 LAYERS = 12  # layers 0..11
@@ -103,6 +103,21 @@ def null(blob, scores=None):
     if scores is not None:
         blob[at:at + h.null * 4] = array.array("f", scores).tobytes()
     return array.array("f", bytes(blob[at:at + h.null * 4]))
+
+
+def seal(blob):
+    """a packed state's sum put in its header, before it goes into a file"""
+    h = f2pass.head(blob)
+    h.sum = f2pass.summed(blob)
+    blob[:ctypes.sizeof(h)] = bytes(h)
+
+
+def check(blob):
+    """raises ValueError when what a file gave is no packed state, or not
+    the one that was sealed; one from before states had a sum passes"""
+    h = told(blob)[0]
+    if h.sum and h.sum != f2pass.summed(blob):
+        raise ValueError("damaged: its bytes are not those that were written")
 
 
 class State:

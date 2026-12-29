@@ -1834,6 +1834,22 @@ static bool prefill(F2 *c, const F2Fill *f) {
 
 int f2_abi(void) { return F2_ABI; }
 
+// four sums side by side, each taking a word of every 32 bytes by steps that lose nothing (XXH64's): the words of a
+// sum's column are told apart by their places, and a processor does the four at once
+unsigned long f2_sum(const void *blob, long bytes) {
+    const uint64_t P = 0x9E3779B185EBCA87ull, Q = 0xC2B2AE3D27D4EB4Full;
+    uint64_t sum[4] = {P, Q, P ^ Q, P + Q}, all = (uint64_t)bytes;
+    auto turned = [](uint64_t x, int by) { return x << by | x >> (64 - by); };
+    for (long at = 0; at < bytes; at += 32) {
+        uint64_t word[4] = {0, 0, 0, 0};
+        memcpy(word, (const char *)blob + at, bytes - at < 32 ? bytes - at : 32);
+        if (at == offsetof(F2Head, sum) / 32 * 32) word[offsetof(F2Head, sum) % 32 / 8] = 0;
+        for (int i = 0; i < 4; i++) sum[i] = turned(sum[i] + word[i] * Q, 31) * P;
+    }
+    for (int i = 0; i < 4; i++) all = turned(all ^ sum[i], 27) * P + Q;
+    return all ? all : 1;
+}
+
 
 // ---------------------------------------------------------------- the book
 

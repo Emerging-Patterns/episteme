@@ -456,6 +456,7 @@ class States:
         self.gpu_b = self.ram_b = 0
         self.n = collections.Counter()
         self.used = {}  # GPU key -> the run that read it last
+        self.bad = set()  # keys whose file was found to be no state or a damaged one
         os.makedirs(STATES_DIR, exist_ok=True)
         self.writer = ThreadPool(1)
         self.reader = ThreadPool(1)
@@ -524,6 +525,7 @@ class States:
 
     def save(self, k, blob):
         try:
+            model.seal(blob)
             write(blob, self.path(k))
         finally:
             self.slots.release()
@@ -552,11 +554,19 @@ class States:
         """k's packed state and its word null from disk, the null None when
         it was not made yet. Whoever reads the state reads both: a null read
         by the passes' thread while this one reads the next state had the
-        two seek against each other, a third of a hard disk's time"""
+        two seek against each other, a third of a hard disk's time. A state
+        that is not what was written raises ValueError, and is said in the
+        log the first time: whoever needs it reads the shard anew"""
         with open(self.path(k), "rb", buffering=0) as f:
             room = f2pass.memory(os.fstat(f.fileno()).st_size)
             blob = room[:f.readinto(room)]
-        model.null(blob)  # a file that is no state is found out here
+        try:
+            model.check(blob)
+        except ValueError as e:
+            if k not in self.bad:
+                print("the state at %s is %s; a question that needs it reads its shard anew" % (self.path(k), e), flush=True)
+                self.bad.add(k)
+            raise
         return blob, self.try_null(k)
 
     def stage(self, k):

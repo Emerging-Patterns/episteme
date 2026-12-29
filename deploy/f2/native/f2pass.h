@@ -13,7 +13,7 @@ typedef struct F2 F2;
 
 /* the meaning of the calls below and the layout of a packed state: a caller
    built for another number must not call */
-#define F2_ABI 13
+#define F2_ABI 14
 int f2_abi(void);
 
 /* When the device has no room for a call (f2_read, f2_stage, f2_take,
@@ -64,8 +64,14 @@ typedef struct {
     char magic[8]; /* "F2STATE3" */
     int kind, tokens, spans, exact, bytes, rank, conv, tail, null;
     int rans; /* the bytes of the rests' codes (kind 1), else 0 */
-    int unused[4];
+    unsigned long sum; /* f2_sum's, put there by who keeps the state in a file; 0 in one kept before there was a sum */
+    int unused[2];
 } F2Head;
+
+/* a sum of a packed state's bytes, but for the header's own field of it: a
+   file that came back other than it was written has another, but for a
+   chance in 2^64. Never 0 */
+unsigned long f2_sum(const void *blob, long bytes);
 
 /* how many bytes a state of that header takes packed, and unpacked on the
    device (to keep: int8; else as its decoding leaves it, halves) */

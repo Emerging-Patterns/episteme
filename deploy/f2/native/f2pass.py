@@ -8,7 +8,7 @@ whole of it): a file's, the host's, the same. Its calls take plain ints,
 bytes and ctypes arrays, so this module needs no tensor library."""
 import array, ctypes, mmap, os
 
-ABI = 13  # what f2pass.h calls F2_ABI: the calls' meaning and a packed state's layout
+ABI = 14  # what f2pass.h calls F2_ABI: the calls' meaning and a packed state's layout
 
 
 class Head(ctypes.Structure):
@@ -16,7 +16,7 @@ class Head(ctypes.Structure):
     _fields_ = [("magic", ctypes.c_char * 8), ("kind", ctypes.c_int), ("tokens", ctypes.c_int), ("spans", ctypes.c_int),
                 ("exact", ctypes.c_int), ("bytes", ctypes.c_int), ("rank", ctypes.c_int), ("conv", ctypes.c_int),
                 ("tail", ctypes.c_int), ("null", ctypes.c_int), ("rans", ctypes.c_int),
-                ("unused", ctypes.c_int * 4)]
+                ("sum", ctypes.c_ulong), ("unused", ctypes.c_int * 2)]
 
 
 MAGIC = b"F2STATE3"
@@ -29,6 +29,7 @@ for name, res, args in (
         ("f2_tail_weights", ctypes.c_int, [VOID, ctypes.c_char_p]),
         ("f2_packed_bytes", ctypes.c_long, [ctypes.POINTER(Head)]),
         ("f2_unpacked_bytes", ctypes.c_long, [ctypes.POINTER(Head), ctypes.c_int]),
+        ("f2_sum", ctypes.c_ulong, [VOID, ctypes.c_long]),
         ("f2_book", ctypes.c_int, [VOID, ctypes.c_int, VOID, VOID, VOID, VOID, VOID, ctypes.c_float, ctypes.c_int, ctypes.c_int]),
         ("f2_book_bytes", ctypes.c_int, [VOID]),
         ("f2_read", ctypes.c_long, [VOID, ctypes.c_int, INTS, ctypes.c_int, INTS, ctypes.c_char_p, ctypes.c_int, ctypes.c_int, VOID, ctypes.c_long]),
@@ -67,6 +68,11 @@ def unpacked_bytes(h, keep):
     """the device bytes a state of that header takes unpacked: to keep, or
     as its decoding leaves it"""
     return LIB.f2_unpacked_bytes(ctypes.byref(h), int(keep))
+
+
+def summed(blob):
+    """the sum of a packed state's bytes (f2_sum), for its header's field of it"""
+    return LIB.f2_sum((ctypes.c_char * len(blob)).from_buffer(blob), len(blob))
 
 
 def less(row, null, root):
