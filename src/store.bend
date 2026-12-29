@@ -117,7 +117,10 @@
 # (laws/FilterHitsChosenSources.bend: `Shard.undir` reads it as a source
 # `Filter.picks` takes; the empty prefix takes every source), each one's
 # frozen shards in ascending number and then its tail; any other name is
-# skipped.
+# skipped. A file or directory that is not there reads as an empty one
+# (`Store.peek`, `Store.names`); one that is there and cannot be read stops
+# the command with its path and the reason (`Store.got`,
+# laws/UnreadableIsNotMissing.bend).
 #
 # Why it is trusted: It is IO sequencing over ezsys's `file.read`, `file.save`,
 # `file.write` and `dir.list` and Base's `Process.run` (`mkdir -p`, `rm -rf`, `mv -T`,
@@ -135,6 +138,7 @@ import ./packed.bend as K
 import ./live.bend as L
 import ./utf8.bend as U
 import ./ids.bend as I
+import ./missing.bend as M
 import ezsys@0.4.0.0/main.bend as Sys
 import ezjson@1.6.0.0/main.bend as Json
 import ezjson@1.6.0.0/src/value.bend as Value
@@ -204,6 +208,36 @@ def Store.die(-A: Type, msg: String) -> IO(A):
   do IO<A>:
     Store.release()
     IO.die(A, 1, "episteme: " ++ msg)
+
+# what a read got as Missing.read takes it, or stop
+def Store.got.of(
+  -A: Type,
+  res: Result<&1, &1, U32 & String, Maybe<&1, A>>,
+  path: String
+) -> IO(Maybe<&1, A>):
+  match res:
+    case Done{got}:
+      IO.pure(Maybe<&1, A>, got)
+    case Fail{(code, why)}:
+      Store.die(Maybe<&1, A>, Sys.err.os(code, why, path))
+
+# what a read of the file or directory at path got, None when there is none
+# there; stop when there is one that could not be read
+# (laws/UnreadableIsNotMissing.bend)
+def Store.got(-A: Type, res: Result<&1, &1, U32 & String, A>, path: String) -> IO(Maybe<&1, A>):
+  Store.got.of(A, M.Missing.read(A, res), path)
+
+# a file's text, None when there is no such file, or stop
+def Store.may(+path: String) -> IO(Maybe<&1, String>):
+  do IO<Maybe<&1, String>>:
+    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
+    Store.got(String, res, path)
+
+# a file's text, "" when there is no such file, or stop
+def Store.peek(path: String) -> IO(String):
+  do IO<String>:
+    got : Maybe<&1, String> <- Store.may(path)
+    return Maybe.default(&1, String, got, "")
 
 # nothing when ok, else stop with msg
 def Store.exited(ok: Bool, msg: String) -> IO(Unit):
@@ -423,21 +457,21 @@ def Store.refusals.parsed(got: Maybe<&2, Value.Json>) -> IO(List<&2, F.Refusal>)
     case Some{+js}:
       Store.need(List<&2, F.Refusal>, Store.refusals.field(Json.has(js, "refuse"), js), "refuse")
 
-# the refusals of a read of config.json: none when it cannot be read
-def Store.refusals.read(res: Result<&1, &1, U32 & String, String>) -> IO(List<&2, F.Refusal>):
-  match res:
-    case Fail{_err}:
+# the refusals of config.json's text: none when there is no such file
+def Store.refusals.read(got: Maybe<&1, String>) -> IO(List<&2, F.Refusal>):
+  match got:
+    case None{}:
       IO.pure(List<&2, F.Refusal>, [])
-    case Done{text}:
+    case Some{text}:
       Store.refusals.parsed(Json.parse(text))
 
 # the refusals a filter is checked against: config.json's "refuse", each
 # [selector, message]; none when config.json or the field is missing
 def Store.refusals() -> IO(List<&2, F.Refusal>):
   do IO<List<&2, F.Refusal>>:
-    +home : String <- Store.home()
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(home ++ "/config.json")
-    Store.refusals.read(res)
+    home : String <- Store.home()
+    got : Maybe<&1, String> <- Store.may(home ++ "/config.json")
+    Store.refusals.read(got)
 
 # the settings read from a parsed config.json, or stop naming the first
 # field that is missing or of the wrong kind
@@ -461,16 +495,13 @@ def Store.config.parsed(got: Maybe<&2, Value.Json>) -> IO(Config):
 def Store.config.default() -> String:
   "{\"shard_tokens\": 16384, \"chars_per_token\": 255, \"pool\": [[\"http://127.0.0.1:18111\", 4]], \"budget_tokens\": 4000}\n"
 
-# the settings from a read of config.json; a missing one is written with
-# the defaults first
-def Store.config.read(
-  res: Result<&1, &1, U32 & String, String>,
-  +home: String
-) -> IO(Config):
-  match res:
-    case Done{text}:
+# the settings from config.json's text; a missing one is written with the
+# defaults first
+def Store.config.read(got: Maybe<&1, String>, +home: String) -> IO(Config):
+  match got:
+    case Some{text}:
       Store.config.parsed(Json.parse(text))
-    case Fail{_err}:
+    case None{}:
       do IO<Config>:
         Store.mkdir(home)
         Store.save(home ++ "/config.json", Store.config.default())
@@ -480,8 +511,8 @@ def Store.config.read(
 def Store.config() -> IO(Config):
   do IO<Config>:
     +home : String <- Store.home()
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(home ++ "/config.json")
-    Store.config.read(res, home)
+    got : Maybe<&1, String> <- Store.may(home ++ "/config.json")
+    Store.config.read(got, home)
 
 # a path under the data directory
 def Store.path(rel: String) -> IO(String):
@@ -518,11 +549,12 @@ def Store.cap(cfg: Config) -> IO(U32):
       Store.cap.if(Store.cap.fits(tokens, per),
         U32.is_ge(cap, U32.mul(2, P.Para.max())), cap)
 
-# a directory's names, or none when it cannot be read
-def Store.names(path: String) -> IO(List<&2, String>):
+# a directory's names, none when there is no such directory, or stop
+def Store.names(+path: String) -> IO(List<&2, String>):
   do IO<List<&2, String>>:
     res : Result<&1, &1, U32 & String, List<&2, String>> <- Sys.dir.list(path)
-    return Result.default(&1, &1, U32 & String, List<&2, String>, res, [])
+    got : Maybe<&1, List<&2, String>> <- Store.got(List<&2, String>, res, path)
+    return Maybe.default(&1, List<&2, String>, got, [])
 
 # records as JSON lines, each ending in a line feed
 def Store.lines(recs: List<&2, R.Record>) -> String:
@@ -609,12 +641,6 @@ def Store.text(res: Result<&1, &1, U32 & String, String>, +path: String) -> IO(S
       Store.die(String, Sys.err.os(code, why, path))
     case Done{text}:
       IO.pure(String, text)
-
-# a file's text, "" when it cannot be read
-def Store.peek(path: String) -> IO(String):
-  do IO<String>:
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
-    return Result.default(&1, &1, U32 & String, String, res, "")
 
 # a file's text, or stop
 def Store.read(+path: String) -> IO(String):
@@ -797,21 +823,21 @@ def Store.mark.json(got: Maybe<&2, Value.Json>) -> U32:
     case Some{js}:
       Maybe.default(&2, U32, Json.as_u32(Json.get(js, "covered")), 0)
 
-# the batch a read of covered.json names, or 0 when there is none
-def Store.mark.of(res: Result<&1, &1, U32 & String, String>) -> U32:
-  match res:
-    case Fail{_err}:
+# the batch covered.json's text names, or 0 when there is none
+def Store.mark.of(got: Maybe<&1, String>) -> U32:
+  match got:
+    case None{}:
       0
-    case Done{text}:
+    case Some{text}:
       Store.mark.json(Json.parse(text))
 
 # the last log batch every source of one size is caught up with, 0 when
 # covered.json is missing
 def Store.mark(chars: U32) -> IO(U32):
   do IO<U32>:
-    +dir : String <- Store.dir(chars)
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(dir ++ "/covered.json")
-    return Store.mark.of(res)
+    dir : String <- Store.dir(chars)
+    got : Maybe<&1, String> <- Store.may(dir ++ "/covered.json")
+    return Store.mark.of(got)
 
 # what a read of the shards of one size does: goes on, knowing how many
 # batches of the log are not packed into them yet, or is refused with why
@@ -1068,33 +1094,42 @@ def Store.ids.remove() -> IO(Unit):
     dir : String <- Store.ids()
     Store.remove(dir ++ "/noted")
 
-# the last bytes read of a file, "" when they were not
-def Store.end.got(pair: File & Result<&1, &1, U32 & String, List<&2, U32>>) -> IO(String):
+# the last bytes read of a file, or stop
+def Store.end.got(pair: File & Result<&1, &1, U32 & String, List<&2, U32>>, path: String) -> IO(String):
   match pair:
     case (file, res):
       do IO<String>:
         File.close(file)
-        return I.Ids.chars(Result.default(&1, &1, U32 & String, List<&2, U32>, res, []))
+        got : Maybe<&1, List<&2, U32>> <- Store.got(List<&2, U32>, res, path)
+        return I.Ids.chars(Maybe.default(&1, List<&2, U32>, got, []))
 
 # the last characters of a file of a size, as many as `Ids.end` has
-def Store.end.sized(pair: File & Result<&1, &1, U32 & String, U32>) -> IO(String):
+def Store.end.sized(pair: File & Result<&1, &1, U32 & String, U32>, +path: String) -> IO(String):
   match pair:
     case (file, res):
       +size = U32.from_nat(String.length(I.Ids.end()))
       do IO<String>:
+        whole : Maybe<&1, U32> <- Store.got(U32, res, path)
         got : File & Result<&1, &1, U32 & String, List<&2, U32>> <- File.read_at(file,
-          U32.sub(Result.default(&1, &1, U32 & String, U32, res, 0), size), size)
-        Store.end.got(got)
+          U32.sub(Maybe.default(&1, U32, whole, 0), size), size)
+        Store.end.got(got, path)
 
-# what an opened file ends with, "" when it was not opened
-def Store.end.opened(res: Result<&1, &1, U32 & String, File>) -> IO(String):
-  match res:
-    case Fail{_err}:
+# what an opened file ends with, "" when there is none
+def Store.end.opened(got: Maybe<&1, File>, +path: String) -> IO(String):
+  match got:
+    case None{}:
       IO.pure(String, "")
-    case Done{file}:
+    case Some{file}:
       do IO<String>:
         sized : File & Result<&1, &1, U32 & String, U32> <- File.size(file)
-        Store.end.sized(sized)
+        Store.end.sized(sized, path)
+
+# what the file at path ends with, "" when there is none, or stop
+def Store.end(+path: String) -> IO(String):
+  do IO<String>:
+    res : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    got : Maybe<&1, File> <- Store.got(File, res, path)
+    Store.end.opened(got, path)
 
 # what each of the last count shelves ends with
 def Store.ends(count: Nat, +dir: String) -> IO(List<&2, String>):
@@ -1104,8 +1139,7 @@ def Store.ends(count: Nat, +dir: String) -> IO(List<&2, String>):
     case 1n+rest:
       +on = rest
       do IO<List<&2, String>>:
-        res : Result<&1, &1, U32 & String, File> <- File.open(dir ++ "/" ++ U32.show(U32.from_nat(on)), "r")
-        end : String <- Store.end.opened(res)
+        end : String <- Store.end(dir ++ "/" ++ U32.show(U32.from_nat(on)))
         more : List<&2, String> <- Store.ends(on, dir)
         return end <> more
 
@@ -1371,16 +1405,16 @@ def Store.untorn(torn: Bool, +old: String, +dir: String) -> IO(Unit):
     case True{}:
       Store.move(old, dir)
 
-# the tail from a read of tail.json, or None when there is none; stop when
-# it is lost
-def Store.tail.read(res: Result<&1, &1, U32 & String, String>, +path: String, +dir: String) -> IO(Maybe<&2, Tail>):
-  match res:
-    case Fail{_err}:
+# the tail from tail.json's text, or None when there is none; stop when it is
+# lost
+def Store.tail.read(got: Maybe<&1, String>, +path: String, +dir: String) -> IO(Maybe<&2, Tail>):
+  match got:
+    case None{}:
       do IO<Maybe<&2, Tail>>:
         names : List<&2, String> <- Store.names(dir)
         Store.lost(Store.has("sizes", names), dir)
         return None{}
-    case Done{text}:
+    case Some{text}:
       do IO<Maybe<&2, Tail>>:
         t : Tail <- Store.tail.need(Store.tail.json(Json.parse(text)), path)
         return Some{t}
@@ -1389,8 +1423,8 @@ def Store.tail.read(res: Result<&1, &1, U32 & String, String>, +path: String, +d
 def Store.tail.in(+dir: String) -> IO(Maybe<&2, Tail>):
   do IO<Maybe<&2, Tail>>:
     +path : String = dir ++ "/tail.json"
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(path)
-    Store.tail.read(res, path, dir)
+    got : Maybe<&1, String> <- Store.may(path)
+    Store.tail.read(got, path, dir)
 
 # a tail that was read; when there was none, the one of the directory a swap
 # cut short left beside, put back first

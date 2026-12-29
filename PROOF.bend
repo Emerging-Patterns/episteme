@@ -122,3 +122,4 @@ import ./proofs/TouchingSpanNotRecalled.bend as PTouchingSpanNotRecalled
 import ./proofs/TruncatedLineIsNoRecord.bend as PTruncatedLineIsNoRecord
 import ./proofs/UnchangedShardsKeepTheirFiles.bend as PUnchangedShardsKeepTheirFiles
 import ./proofs/UnrankedRunIsSaid.bend as PUnrankedRunIsSaid
+import ./proofs/UnreadableIsNotMissing.bend as PUnreadableIsNotMissing
