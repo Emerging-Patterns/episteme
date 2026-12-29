@@ -242,7 +242,8 @@ law packed_on_same:
 # LAW: a question that began with a source of the swap swap finds another
 # once the batch covered packed it again, and after any steps from there. No
 # batch has the number of one before it; a reshard may pack a source again
-# under the number it has, and gives the shards it had
+# under the number it has, and gives the shards it had, unless those held an
+# id twice (laws/ReshardHoldsAnIdOnce.bend)
 law swap_seen:
   for steps: List<&2, Step>
   for +covered: U32

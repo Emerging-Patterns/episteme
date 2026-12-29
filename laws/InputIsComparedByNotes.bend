@@ -39,7 +39,8 @@
 # wrong costs time. A note that is missing does harm: the record is taken as
 # new and appended without a removal, and the shards hold it twice, or beside
 # what it was before, until it is removed: a change replaces both, and
-# `--reshard` packs what the log says. When it is the note of a change, the
+# `--reshard` packs its last version alone
+# (laws/ReshardHoldsAnIdOnce.bend). When it is the note of a change, the
 # record may be taken as it was before, and one that says that again is left
 # out. Notes changed by hand, or of another log, are to be removed (`ids/`)
 # before the next ingest.

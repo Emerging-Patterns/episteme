@@ -122,6 +122,7 @@ import ./laws/RankedReadNamesShard.bend as RankedReadNamesShard
 import ./laws/RequestAdmitsOnlyLabels.bend as RequestAdmitsOnlyLabels
 import ./laws/RunFilesHoldEverySource.bend as RunFilesHoldEverySource
 import ./laws/RunNoticeNamesShards.bend as RunNoticeNamesShards
+import ./laws/ReshardHoldsAnIdOnce.bend as ReshardHoldsAnIdOnce
 import ./laws/ResolveCountsUnknownLabels.bend as ResolveCountsUnknownLabels
 import ./laws/ResolveKeepsNamedParagraphs.bend as ResolveKeepsNamedParagraphs
 import ./laws/SchemaAdmitsShardLabels.bend as SchemaAdmitsShardLabels

@@ -75,6 +75,7 @@ import ./proofs/RankedReadNamesShard.bend as PRankedReadNamesShard
 import ./proofs/RequestAdmitsOnlyLabels.bend as PRequestAdmitsOnlyLabels
 import ./proofs/RunFilesHoldEverySource.bend as PRunFilesHoldEverySource
 import ./proofs/RunNoticeNamesShards.bend as PRunNoticeNamesShards
+import ./proofs/ReshardHoldsAnIdOnce.bend as PReshardHoldsAnIdOnce
 import ./proofs/ResolveCountsUnknownLabels.bend as PResolveCountsUnknownLabels
 import ./proofs/ResolveKeepsNamedParagraphs.bend as PResolveKeepsNamedParagraphs
 import ./proofs/SchemaAdmitsShardLabels.bend as PSchemaAdmitsShardLabels

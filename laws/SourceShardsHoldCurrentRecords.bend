@@ -25,6 +25,8 @@
 # src/ingest.bend: a record that changes an id comes after a removal of it
 # in its batch (laws/RecordsInputChanges.bend), and every other record has
 # an id no record of its source had.
+# A run that packs the log from its first batch does not go by that
+# (laws/ReshardHoldsAnIdOnce.bend).
 # also rests on: laws/ExtendResumesPack.bend
 import Base
 import ../src/record.bend as R

@@ -740,5 +740,17 @@ grep -v '"m5"' "$work/m2.jsonl" | "$bin" ingest records --complete - > /dev/null
   none '#4')" ] || fail "ids that end in a number: $(shown 'k5#2' 'k5#3' 'k5#2#1' 'k5#2#2' 'chat:d@k#2' 'chat:d@k#1' '#3' '#4')"
 "$bin" ingest records --complete "$work/d1.jsonl" > /dev/null
 [ "$(shown 'k5#2' 'chat:d@k#2' | grep -v '^##')" = "$(printf '#2: Two of k5.\n#2: Two of k.')" ] || fail "paragraphs once no record has the whole id: $(shown 'k5#2' 'chat:d@k#2')"
+# a record that comes again without a removal, as when its note is taken away
+# by hand, is in the shards twice; a reshard packs its last version alone,
+# where the first was
+twice() { EPISTEME_HOME=$work/twice "$bin" "$@" 2> /dev/null; }
+texts() { grep -ho '"The [^"]*"' "$work/twice/shards"/*/s/tail.json | tr '\n' ' '; }
+mkdir "$work/twice"; cp "$EPISTEME_HOME/config.json" "$work/twice/config.json"
+{ say a1 s 'The lamp is lit.'; say a2 s 'The door is shut.'; } | twice ingest records - > /dev/null
+sed -i 3d "$work/twice/ids/noted"
+{ say a1 s 'The lamp is out.'; say a3 s 'The sill is wet.'; } | twice ingest records - > /dev/null
+[ "$(texts)" = '"The lamp is lit." "The door is shut." "The lamp is out." "The sill is wet." ' ] || fail "a record that came again without a removal: $(texts)"
+twice ingest --reshard > /dev/null
+[ "$(texts)" = '"The lamp is out." "The door is shut." "The sill is wet." ' ] || fail "a reshard of a record that came again: $(texts)"
 
 echo "smoke: ok"

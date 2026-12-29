@@ -107,7 +107,8 @@
 # batches than the log has are given up and written again (`Ids.within`). A
 # log whose batches were written over needs its `ids/` removed, or
 # `--reshard`, before the next ingest of records: one whose note is missing
-# would be taken as new, and be in the shards twice.
+# would be taken as new, and be in the shards twice until a `--reshard`
+# (laws/ReshardHoldsAnIdOnce.bend).
 # `Store.left(k)` counts the batches after it by opening `k + 1`,
 # `k + 2`, ... until there is none, and `Store.ready(chars)` is
 # `Packed.ready` of the two. `Store.light` reads, in name order, the directories
