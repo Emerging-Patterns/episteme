@@ -48,6 +48,9 @@ def processor(s):
     # the sums over a block's threads are processor.h's own
     s, n = re.subn(r"static __device__ __forceinline__ float (bsum|bmax)\(float v, float \*sh\) \{\n.*?\n\}\n", "", s, flags=re.S)
     assert n == 2, "f2pass.cu no longer has bsum and bmax as processor.py knows them"
+    # freed blocks are kept for the next state so that a card's allocator is not waited for; here they are just memory
+    s, n = re.subn(r"(POOL_CAP = \(size_t\))768( << 20;)", r"\g<1>128\2", s)
+    assert n == 1, "f2pass.cu's pool is no longer the one processor.py knows"
     # a call may give way to a question (processor.h)
     s, n = re.subn(r"if \(call\(\)\) return 0;", "if (tried(call)) return 0;", s)
     assert n == 2, "f2pass.cu no longer makes its calls in again() as processor.py knows it"

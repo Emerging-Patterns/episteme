@@ -240,7 +240,7 @@ memory is within MARGIN_GB of the limit, since what the process holds beyond
 the tier varies.
 
 env: EPISTEME_HOME, PORT (18112), F2_DEVICE (cuda, or cpu with no card), THREADS (without a card: a quarter of those there are),
-WARM (1), BUDGET (32000), SHARD_BUDGET (120), CACHE_GB (7; without a card 0), GIVE_GB (1), RETRY_S (600), WAIT_S (45), ENOUGH (96; without a card 16), RAM_GB (24; without a card 0), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
+WARM (1), BUDGET (32000), SHARD_BUDGET (120), CACHE_GB (7; without a card 0), GIVE_GB (1), RETRY_S (600), WAIT_S (45), ENOUGH (96; without a card 16), RAM_GB (24; without a card 0), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8; without a card 4), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
 F2_STATES ($EPISTEME_HOME/f2/states), F2_SCORES ($EPISTEME_HOME/f2/scores.f2), F2_BOOK ($EPISTEME_HOME/f2/book.f2),
 F2_TAIL (none).
 
@@ -290,7 +290,7 @@ RETRY = float(os.environ.get("RETRY_S", "600"))
 WAIT = float(os.environ.get("WAIT_S", "45"))
 SOON = 10  # seconds a run goes on for once it has read ENOUGH of the shards that were not in memory
 ENOUGH = int(os.environ.get("ENOUGH", "96" if CARD else "16"))
-BATCH = int(os.environ.get("BATCH", "8"))
+BATCH = int(os.environ.get("BATCH", "8" if CARD else "4"))
 PASS = min(int(os.environ.get("PASS", "768")), model.TOKENS)
 LOTS_MAX = int(os.environ.get("LOTS", "4"))
 SCORES_MAX = int(os.environ.get("SCORES", "65536"))
@@ -1155,8 +1155,9 @@ class Run:
         in passing is never among the GPU's, so a run that leads again would
         else stage what its pass has just unpacked, for nobody to take. For
         a run left to catch_up it is one, so that a question that comes has
-        one read to wait for"""
-        while len(STAGED) < (AHEAD if self.serial in ASKING else 1) and self.ahead < len(self.order):
+        one read to wait for; without a card a pass's, since reading and
+        unpacking a state then take about as long, and go on side by side"""
+        while len(STAGED) < (AHEAD if self.serial in ASKING else 1 if CARD else BATCH) and self.ahead < len(self.order):
             k = self.order[self.ahead]
             self.ahead += 1
             if (k in self.need and k not in taken and k not in STAGED and k not in STATES.gpu
