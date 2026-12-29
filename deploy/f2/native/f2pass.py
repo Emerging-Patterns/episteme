@@ -1,5 +1,10 @@
 """The F2 reader's model and states as a compiled library (f2pass.cu: C++,
-CUDA and cuBLAS, no PyTorch), called through ctypes.
+CUDA and cuBLAS, no PyTorch), called through ctypes. The library is built
+twice from that source: for a card, and for the processor (processor.h).
+F2_DEVICE says which is loaded, "cuda" or "cpu"; unset, the card's when there
+is a card. What is said below of the device then holds of the processor and
+its memory, and THREADS says how many threads a call runs on (a quarter of
+those the process may use).
 
 A Pass holds the model's weights on the device, read from its safetensors
 file, the book states are coded by, and the unpacked states themselves. A
@@ -21,7 +26,32 @@ class Head(ctypes.Structure):
 
 MAGIC = b"F2STATE3"
 TOKENS = 4096  # the most tail tokens a pass may hold (MAXN)
-LIB = ctypes.CDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), "libf2pass.so"))
+
+
+def card():
+    """whether the driver knows of a card this process may use"""
+    try:
+        driver, n = ctypes.CDLL("libcuda.so.1"), ctypes.c_int()
+    except OSError:
+        return False
+    return driver.cuInit(0) == 0 and driver.cuDeviceGetCount(ctypes.byref(n)) == 0 and n.value > 0
+
+
+def library(device):
+    """the library for a device ("cuda" or "cpu"), loaded"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "libf2pass.so" if device == "cuda" else "libf2pass-cpu.so")
+    if not os.path.exists(path):
+        raise OSError("f2pass was built without its library for %s (deploy/f2/meson.build says what that needs); F2_DEVICE=%s asks for the other"
+                      % (("a card", "cpu") if device == "cuda" else ("the processor", "cuda")))
+    if device == "cpu":
+        # what OpenMP reads as it is loaded: its threads, and that one with nothing to do sleeps and does not spin
+        os.environ.setdefault("OMP_NUM_THREADS", os.environ.get("THREADS") or str(max(2, len(os.sched_getaffinity(0)) // 4)))
+        os.environ.setdefault("OMP_WAIT_POLICY", "passive")
+    return ctypes.CDLL(path)
+
+
+DEVICE = os.environ.get("F2_DEVICE") or ("cuda" if card() else "cpu")
+LIB = library(DEVICE)
 assert LIB.f2_abi() == ABI, "libf2pass.so was built for another f2pass.py"
 INTS, FLOATS, VOID = ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_float), ctypes.c_void_p
 for name, res, args in (
