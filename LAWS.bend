@@ -154,4 +154,5 @@ import ./laws/TotalsRowOfTwo.bend as TotalsRowOfTwo
 import ./laws/TotalSumsRows.bend as TotalSumsRows
 import ./laws/TouchingSpanNotRecalled.bend as TouchingSpanNotRecalled
 import ./laws/TruncatedLineIsNoRecord.bend as TruncatedLineIsNoRecord
+import ./laws/UnchangedShardsKeepTheirFiles.bend as UnchangedShardsKeepTheirFiles
 import ./laws/UnrankedRunIsSaid.bend as UnrankedRunIsSaid

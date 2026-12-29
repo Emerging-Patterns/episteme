@@ -18,6 +18,7 @@ import ./lemmas/OffsetsHeld.bend as M4
 import ./lemmas/PackingFreezes.bend as M5
 import ./lemmas/PackingSteps.bend as M6
 import ./lemmas/TextOrder.bend as M7
+import ./lemmas/PieceParagraphs.bend as M8
 
 # --- numbers ---
 
@@ -1146,3 +1147,61 @@ def found_code.if(
 # says is found
 def Laws.found_code(numbered, tail, n, text, h):
   found_code.if(K.Packed.is(tail, n), numbered, tail, n, text, h)
+
+# --- how many labels a shard has ---
+
+# as many labels as lines
+def labels_len(
+  ls: List<&2, S.Shard.Line()>,
+  +idx: U32
+) -> {List.length(&2, S.Shard.Label(), S.Shard.labels.go(ls, idx)) == List.length(&2, S.Shard.Line(), ls) : Nat}:
+  match ls:
+    case Nil{}:
+      {==}
+    case Con{(R.Record{_i, _t, _s, _a, _h, _p, _b, _r}, P.Para{_n, _f, _e, _x}), +rest}:
+      Equal.cong(Nat, Nat, x => 1n+x, List.length(&2, S.Shard.Label(), S.Shard.labels.go(rest, U32.inc(idx))),
+        List.length(&2, S.Shard.Line(), rest), labels_len(rest, U32.inc(idx)))
+
+# as many lines as paragraphs
+def pairs_len(
+  -rec: R.Record,
+  ps: List<&2, P.Para>
+) -> {List.length(&2, S.Shard.Line(), S.Shard.pairs(rec, ps)) == List.length(&2, P.Para, ps) : Nat}:
+  match ps:
+    case Nil{}:
+      {==}
+    case Con{_pa, +rest}:
+      Equal.cong(Nat, Nat, x => 1n+x, List.length(&2, S.Shard.Line(), S.Shard.pairs(rec, rest)),
+        List.length(&2, P.Para, rest), pairs_len(rec, rest))
+
+# the lines of items are as many as their paragraphs
+def lines_len(
+  its: List<&2, S.Item>
+) -> {List.length(&2, S.Shard.Line(), S.Shard.lines(its)) == K.Packed.paras(its) : Nat}:
+  match its:
+    case Nil{}:
+      {==}
+    case Con{S.Item{+rec, +from, +upto}, +rest}:
+      +ps = S.Shard.item.paras(S.Item{rec, from, upto})
+      %Equal.sym(Nat, List.length(&2, S.Shard.Line(), List.append(&2, S.Shard.Line(), S.Shard.pairs(rec, ps),
+        S.Shard.lines(rest))), Nat.add(List.length(&2, S.Shard.Line(), S.Shard.pairs(rec, ps)),
+        List.length(&2, S.Shard.Line(), S.Shard.lines(rest))),
+        M8.llen_app(S.Shard.Line(), S.Shard.pairs(rec, ps), S.Shard.lines(rest)))
+        : {_ == Nat.add(List.length(&2, P.Para, ps), K.Packed.paras(rest)) : Nat}
+      %pairs_len(rec, ps)
+        : {Nat.add(List.length(&2, S.Shard.Line(), S.Shard.pairs(rec, ps)),
+            List.length(&2, S.Shard.Line(), S.Shard.lines(rest))) == Nat.add(_, K.Packed.paras(rest)) : Nat}
+      Equal.cong(Nat, Nat, x => Nat.add(List.length(&2, S.Shard.Line(), S.Shard.pairs(rec, ps)), x),
+        List.length(&2, S.Shard.Line(), S.Shard.lines(rest)), K.Packed.paras(rest), lines_len(rest))
+
+# laws/QuestionsRunWhileIngestWrites.bend: a shard's size says how many labels it has
+def Laws.size_labels(sh):
+  match sh:
+    case S.Shard{_n, +items, _sources, _chars, _frozen}:
+      Equal.cong(Nat, U32, x => U32.from_nat(x), K.Packed.paras(items),
+        List.length(&2, S.Shard.Label(), S.Shard.labels.go(S.Shard.lines(items), 1)),
+        Equal.sym(Nat, List.length(&2, S.Shard.Label(), S.Shard.labels.go(S.Shard.lines(items), 1)),
+          K.Packed.paras(items), Equal.trans(Nat,
+            List.length(&2, S.Shard.Label(), S.Shard.labels.go(S.Shard.lines(items), 1)),
+            List.length(&2, S.Shard.Line(), S.Shard.lines(items)), K.Packed.paras(items),
+            labels_len(S.Shard.lines(items), 1), lines_len(items))))

@@ -425,6 +425,53 @@ cp -r "$shards" "$work/before"
 grep -q "$swapped[,}]" "$shards/note:z/sizes" || fail "a batch after $swapped gave: $(cat "$shards/note:z/sizes")"
 cp -r "$shards" "$work/after"
 cut_short "a source packed again that grows" note:z note:z@10
+fresh 8000 "a source packed again that grows"
+# a source packed again has the files of the shards that are as they were, and
+# saves the others and its tail
+inodes() { (cd "$shards/note:z" && stat -c '%n %i %y' [0-9]*.json); }
+rec note:z@10 2000-01-01T00:00:10.000Z note:z 'The tide is up.' > "$work/z5.jsonl"
+rm -rf "$work/before" "$work/after"
+cp -a "$shards" "$work/before"
+inodes > "$work/was"
+[ "$(wc -l < "$work/was")" -ge 3 ] || fail "note:z has not three frozen shards: $(cat "$work/was")"
+"$bin" ingest records "$work/z5.jsonl" > /dev/null
+cp -a "$shards" "$work/after"
+inodes | cmp -s - "$work/was" || fail "a change in the tail wrote frozen shards again: $(cat "$work/was") then $(inodes)"
+rec note:z@5 2000-01-01T00:00:05.000Z note:z "5 $(printf 'wave %.0s' $(seq 600))" > "$work/z6.jsonl"
+"$bin" ingest records "$work/z6.jsonl" > /dev/null
+inodes > "$work/now"
+kept=$(comm -12 "$work/was" "$work/now" | wc -l)
+[ "$kept" = "$(($(wc -l < "$work/was") - 1))" ] || fail "a change in one shard kept $kept files: $(cat "$work/was") then $(cat "$work/now")"
+fresh 8000 "a source that keeps files"
+# and it gives the same killed once the files are linked, before the new
+# directory is in its place, or where no link can be made, or not every one
+real=$(command -v ln) || fail "no ln"
+mkdir -p "$work/bin"
+last() { echo "$log/$(ls "$log" | tail -n 1)"; }
+rm "$(last)"
+for how in killed none some; do
+  rm -rf "$shards" "$work/bin"/*; cp -a "$work/before" "$shards"
+  rm "$(last)" # the batch of z5, from the run before
+  case $how in
+    killed) printf '#!/bin/sh\ncase $1 in --exchange) kill -9 $PPID ;; esac\nexit 1\n' > "$work/bin/mv" ;;
+    none) printf '#!/bin/sh\nexit 1\n' > "$work/bin/ln" ;;
+    some) printf '#!/bin/sh\n%s "$1" "$2" "$3" "$4"\nexit 1\n' "$real" > "$work/bin/ln" ;;
+  esac
+  chmod +x "$work/bin"/*
+  rc=0; PATH=$work/bin:$PATH "$bin" ingest records "$work/z5.jsonl" > /dev/null 2> "$work/err.txt" || rc=$?
+  if [ "$how" = killed ]; then
+    [ "$rc" = 137 ] || fail "an ingest killed before the exchange exited $rc: $(cat "$work/err.txt")"
+    [ "$(stat -c %h "$shards/note:z/00000001.json")" = 2 ] || fail "the ingest was not killed with files linked"
+    diff -r "$work/before" "$shards" > /dev/null || fail "an ingest killed before the exchange changed the shards"
+    rmdir "$EPISTEME_HOME/lock"
+    "$bin" ingest 2> "$work/err.txt" || fail "the ingest after one killed: $(cat "$work/err.txt")"
+  else
+    [ "$rc" = 0 ] || fail "an ingest without links ($how) exited $rc: $(cat "$work/err.txt")"
+  fi
+  diff -r "$work/after" "$shards" > /dev/null || fail "the shards differ from those linked: $how"
+  [ "$(stat -c %h "$shards/note:z/00000001.json")" = 1 ] || fail "a file of the shards is linked elsewhere: $how"
+done
+fresh 8000 "a source packed again without links"
 n=$(batches)
 { rec 'note:x@four' 2000-01-01T00:00:00.004Z note:x 'Fine.'; echo '{"id":"note:x@bad","source":"note:x","text":"no ts"}'; } > "$work/bad.jsonl"
 rc=0; "$bin" ingest records "$work/bad.jsonl" > /dev/null 2> "$work/err.txt" || rc=$?

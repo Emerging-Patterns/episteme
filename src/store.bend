@@ -67,9 +67,9 @@
 # after the last of the shards. `Store.held(dir)` reads every shard of a set
 # the same way, again when a swap came between. Both read the files one by one
 # and parse their texts side by side (laws/ShardsAreReadSideBySide.bend).
-# `Store.swap_shards(chars, s, ss, k)` replaces all of source `s`'s shards
-# of one size, as a source packed again from shard 1 needs (src/ingest.bend):
-# it writes `ss` and `sizes` as `Store.put_shards` would into
+# `Store.swap_shards(chars, s, olds, ss, k)` replaces all of source `s`'s
+# shards of one size, `olds`, as a source packed again from shard 1 needs
+# (src/ingest.bend): it makes `ss` and `sizes` as `Store.put_shards` would in
 # `repack/<chars>/<Shard.dir(s)>/` (`Store.swap`), first removing what a run
 # cut short left there, then exchanges the two directories in one step (`mv
 # --exchange`) and removes the old one, so a reader sees the old shards or
@@ -78,6 +78,14 @@
 # its place: between the two the source has no directory, a question then
 # reads the others, and `Store.tail` puts the old one back when an ingest was
 # cut short there. Frozen shards change only so: replaced whole, by a swap.
+# Of `ss` it saves those that changed; the file of a frozen shard that is as it
+# was is linked there from the source's directory, under its name (`ln`, some
+# files a run), and keeps its time (laws/UnchangedShardsKeepTheirFiles.bend).
+# When a link cannot be made every shard is saved. Links rest on this: a file
+# of the store is never opened for writing, by this or a later run. It is saved
+# under another name and renamed (`Store.save`), so what a run cut short left
+# in `repack/` may be links to the files questions read, and saving over it or
+# removing it leaves those as they are.
 # `shards/<chars>/covered.json`, `{"covered": k}`, is the mark: every source
 # is caught up with the log up to batch `k`; `Store.mark` reads it, 0 when it
 # is missing. `Store.left(k)` counts the batches after it by opening `k + 1`,
@@ -90,7 +98,8 @@
 # skipped.
 #
 # Why it is trusted: It is IO sequencing over ezsys's `file.read`, `file.save`,
-# `file.write` and `dir.list` and Base's `Process.run` (`mkdir -p`, `rm -rf`, `mv -T`),
+# `file.write` and `dir.list` and Base's `Process.run` (`mkdir -p`, `rm -rf`, `mv -T`,
+# `ln -t`),
 # which no law reaches; ezsys's own gate trusts the same effects (on its
 # src/sys.bend). An input that may be a pipe is read with Base's
 # `File.read_bytes`, its pieces decoded by laws/InputBytesDecodeAsOneText.bend.
@@ -1627,16 +1636,90 @@ def Store.worked(res: Result<&1, &1, U32 & String, U32 & (String & String)>) -> 
     case Done{(code, _out)}:
       U32.is_eq(code, 0)
 
-# replace all of one source's shards of one size with ss: they are written,
-# with their sizes file, to the swap directory, which is then exchanged with
-# the source's, and what was there is removed. A reader sees the old shards
-# or the new
-def Store.swap_shards(+chars: U32, +src: String, +ss: List<&2, S.Shard>, +covered: U32) -> IO(Unit):
+# the files of the shards numbered nums of a source directory
+def Store.link.files(nums: List<&2, U32>, +dir: String) -> List<&1, String>:
+  match nums:
+    case Nil{}:
+      []
+    case Con{num, rest}:
+      (dir ++ "/" ++ Store.pad(num) ++ ".json") <> Store.link.files(rest, dir)
+
+# how many files one run of ln links: a program takes only so many arguments
+def Store.link.most() -> Nat:
+  256n
+
+# what rest gives when ok, else False
+def Store.link.next(ok: Bool, rest: Unit -> IO(Bool)) -> IO(Bool):
+  match ok:
+    case True{}:
+      rest(Unit{})
+    case False{}:
+      IO.pure(Bool, False{})
+
+# the files of the shards numbered nums of the source directory dir linked
+# under their names in the directory tmp, some at a time, at most fuel times:
+# whether every one is there
+def Store.link(fuel: Nat, nums: List<&2, U32>, +dir: String, +tmp: String) -> IO(Bool):
+  match fuel nums:
+    case _ Nil{}:
+      IO.pure(Bool, True{})
+    case 0n Con{_num, _rest}:
+      IO.pure(Bool, False{})
+    case 1n+less Con{num, rest}:
+      +all = {num <> rest : List<&2, U32>}
+      do IO<Bool>:
+        res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("ln",
+          "-t" <> tmp <> "--" <> Store.link.files(List.take(&2, U32, all, Store.link.most()), dir), "", 65536, 600000)
+        Store.link.next(Store.worked(res),
+          _u => Store.link(less, List.drop(&2, U32, all, Store.link.most()), dir, tmp))
+
+# write to the directory tmp the shards ps says are saved when the others are
+# linked there, else all of them, ss
+def Store.put.rest(
+  linked: Bool,
+  ps: List<&2, K.Put>,
+  ss: List<&2, S.Shard>,
+  +tmp: String,
+  +covered: U32
+) -> IO(Unit):
+  match linked:
+    case True{}:
+      Store.put.go(K.Packed.saves(ps), tmp, covered)
+    case False{}:
+      Store.put.go(ss, tmp, covered)
+
+# the shards ss of a source packed again in the directory tmp: those that are
+# as they were, olds being its shards in dir, linked, the others saved
+def Store.put.all(
+  olds: List<&2, S.Shard>,
+  +ss: List<&2, S.Shard>,
+  +dir: String,
+  +tmp: String,
+  +covered: U32
+) -> IO(Unit):
+  +ps = K.Packed.puts.fork(5n, olds, ss)
+  +nums = K.Packed.links(ps)
+  do IO<Unit>:
+    Store.mkdir(tmp)
+    linked : Bool <- Store.link(List.length(&2, U32, nums), nums, dir, tmp)
+    Store.put.rest(linked, ps, ss, tmp, covered)
+
+# replace all of one source's shards of one size, olds, with ss: they are
+# written, with their sizes file, to the swap directory, which is then
+# exchanged with the source's, and what was there is removed. A reader sees
+# the old shards or the new
+def Store.swap_shards(
+  +chars: U32,
+  +src: String,
+  olds: List<&2, S.Shard>,
+  +ss: List<&2, S.Shard>,
+  +covered: U32
+) -> IO(Unit):
   do IO<Unit>:
     +dir : String <- Store.src(chars, src)
     +tmp : String <- Store.swap(chars, src)
     Store.remove(tmp)
-    Store.put.go(ss, tmp, covered)
+    Store.put.all(olds, ss, dir, tmp, covered)
     Store.save(tmp ++ "/sizes", K.Packed.text(K.Packed.again(covered, ss)))
     Store.mkdir(dir)
     res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mv",
