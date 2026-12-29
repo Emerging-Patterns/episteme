@@ -451,7 +451,7 @@ def ingest.locked(reshard: Bool, +found: Shake.Matched) -> IO(Unit):
         IO.print("reshard: " ++ U32.show(n) ++ " shards")
     case False{}:
       do IO<Unit>:
-        In.Ingest.caught()
+        In.Ingest.caught(True{})
         ingest.pick(Shake.sub_of(found, "records"))
 
 # run ingest with what it bound, holding the lock from its first step to

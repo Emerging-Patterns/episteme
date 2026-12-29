@@ -49,16 +49,19 @@
 # repacked: packing on from an empty tail would drop the source's records and
 # write over its frozen shard 1, so sync stops
 # with `<dir> has no tail.json; run episteme ingest --reshard`.
-# After the shards every ingest notes where in the log the lines of the
-# batches not noted yet are (`Store.ids.catch`, src/ids.bend), so that `show`
+# When its shards are caught up, and again when it is done with all its
+# sources, an ingest notes where in the log the lines of the batches not noted
+# yet are (`Ingest.caught`, `Store.ids.catch`, src/ids.bend), so that `show`
 # finds an id that names no source: the first ingest of a store that has no
 # notes goes through its whole log once, one line in memory at a time, and
-# says so. An ingest cut short before that leaves them to the next.
+# says so. An ingest cut short before that leaves them to the next. So the
+# notes are written once however many sources a run has: each writing waits
+# for the disk.
 # `Ingest.run(conn, xs, c)` syncs (a no-op after the sync the ingest began
 # with), reports on stderr each record of `xs` that `Record.fits` rejects, and
 # when `Record.fitting(xs)` is not empty appends it as one batch with cursor
-# `c`, packs that batch the same way, moves the mark to it, and caches the
-# batch number in `state/<conn>.json`; when it is empty it writes nothing. It
+# `c`, packs that batch the same way and moves the mark to it; when it is
+# empty it writes nothing. It leaves the batch for its caller to note. It
 # answers how many records it appended. `Ingest.reshard` (`episteme ingest
 # --reshard`) removes `shards/<chars>/covered.json`, then `shards/<chars>/`
 # and `repack/<chars>/`, for the configured size, and `ids/noted`, and syncs
@@ -361,16 +364,16 @@ def Ingest.sync(+cap: U32) -> IO(U32):
     +left : U32 <- St.Store.left(mark)
     +top : U32 = U32.add(mark, left)
     Ingest.sync.if(U32.is_gt(left, 0), cap, mark, left)
-    St.Store.ids.catch(top, True{})
     return top
 
-# catch the shards of the configured size up with the log
-def Ingest.caught() -> IO(Unit):
+# catch the shards of the configured size up with the log, and the notes of
+# where the ids of its batches are; say: tell of the batches not noted yet
+def Ingest.caught(say: Bool) -> IO(Unit):
   do IO<Unit>:
     cfg : St.Config <- St.Store.config()
     +cap : U32 <- St.Store.cap(cfg)
-    _top : U32 <- Ingest.sync(cap)
-    return Unit{}
+    top : U32 <- Ingest.sync(cap)
+    St.Store.ids.catch(top, say)
 
 # append the records as the batch numbered num with the connector's cursor,
 # pack them after their sources' tails and write the shards; none appends
@@ -390,8 +393,6 @@ def Ingest.write(
       do IO<U32>:
         St.Store.append(num, conn, cursor, fresh)
         Ingest.pack(had, cap, [St.Numbered{num, fresh}], num)
-        St.Store.ids.catch(num, False{})
-        St.Store.cache(conn, num)
         return U32.from_nat(List.length(&2, R.Record, fresh))
 
 # ingest a connector's records: the shards catch up with the log, then
@@ -421,5 +422,5 @@ def Ingest.reshard() -> IO(U32):
     St.Store.remove(dir)
     St.Store.remove(swaps)
     St.Store.ids.remove()
-    _top : U32 <- Ingest.sync(cap)
+    Ingest.caught(True{})
     St.Store.count(cap)

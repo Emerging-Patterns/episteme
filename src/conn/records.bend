@@ -17,7 +17,8 @@
 # new one (`Store.lasts`, `Intake.known`, laws/InputIsComparedByNotes.bend).
 # When an id's last record is another source's, when the notes are lost or do
 # not cover the whole log, when they name a thousand lines or more
-# (`Ids.enough`), and with `--complete`, it reads every shard of the source of
+# (`Ids.enough`), with `--complete`, and when none of the sources has shards
+# (`Store.packed`), as in a first import, it reads every shard of the source of
 # the configured size instead (none when it has none) and their records
 # (`Live.held`, its current records:
 # laws/SourceShardsHoldCurrentRecords.bend). It appends
@@ -28,7 +29,8 @@
 # the shards and the notes caught up with the log before a run
 # (`Ingest.caught`), and the store's lock is held until it ends. The batches a
 # run writes itself are not looked at: each is of one source, and no source
-# comes twice.
+# comes twice. Their notes are written once, after the last source
+# (`Ingest.caught` again); the next run writes those of a run cut off before.
 #
 # Why it is trusted: It reads a file, the notes, the log and the shards, which
 # no law reaches; what a run appends is laws/RecordsInputChanges.bend, by the
@@ -137,10 +139,22 @@ def Records.sources(
         Records.source(known, cap, complete, src, recs)
         Records.sources(rest, known, cap, complete, recs)
 
-# what the log's notes tell of the ids of the input, or None when it is the
-# whole of its sources or the notes will not do
-def Records.known(complete: Bool, recs: List<&2, R.Record>) -> IO(Maybe<&2, Ids.Known>):
-  match complete:
+# whether one of the sources has shards, or found is already True
+def Records.any(srcs: List<&2, String>, +cap: U32, found: Bool) -> IO(Bool):
+  match srcs found:
+    case _ True{}:
+      IO.pure(Bool, True{})
+    case Nil{} False{}:
+      IO.pure(Bool, False{})
+    case Con{src, rest} False{}:
+      do IO<Bool>:
+        packed : Bool <- St.Store.packed(cap, src)
+        Records.any(rest, cap, packed)
+
+# what the log's notes tell of the ids of the input, or None when they will
+# not do or are not asked: whole, the shards are read whatever they tell
+def Records.known(whole: Bool, recs: List<&2, R.Record>) -> IO(Maybe<&2, Ids.Known>):
+  match whole:
     case True{}:
       IO.pure(Maybe<&2, Ids.Known>, None{})
     case False{}:
@@ -158,5 +172,8 @@ def Records.run(+arg: String, +complete: Bool) -> IO(Unit):
     +recs : List<&2, R.Record> <- Records.parsed(I.Intake.lines(String.lines(text), 1), path)
     cfg : St.Config <- St.Store.config()
     +cap : U32 <- St.Store.cap(cfg)
-    known : Maybe<&2, Ids.Known> <- Records.known(complete, recs)
-    Records.sources(I.Intake.sources(recs, []), known, cap, complete, recs)
+    +srcs : List<&2, String> = I.Intake.sources(recs, [])
+    any : Bool <- Records.any(srcs, cap, False{})
+    known : Maybe<&2, Ids.Known> <- Records.known(Bool.or(complete, Bool.not(any)), recs)
+    Records.sources(srcs, known, cap, complete, recs)
+    In.Ingest.caught(False{})

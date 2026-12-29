@@ -7,11 +7,10 @@
 # last batch packed into it, beside .../sizes, the set of the shards the
 # source has with their sizes, and shards/<chars>/covered.json, {"covered"},
 # the last batch every source of that size is caught up with;
-# ids/ says where in the log the records of an id are; state/<conn>.json
-# caches the batch holding a connector's latest cursor; config.json holds
-# the settings. Numbers in file
-# names are zero-padded to 8 digits, so name order is number order. IO:
-# the trusted shell, which only runs what the pure core decides.
+# ids/ says where in the log the records of an id are; config.json holds
+# the settings. Numbers in file names are zero-padded to 8 digits, so name
+# order is number order. IO: the trusted shell, which only runs what the
+# pure core decides.
 #
 # Trusted, not proved: `src/store.bend` keeps the data under `Store.home()`,
 # `$EPISTEME_HOME` or `$HOME/.local/share/episteme`, with numbers in file names
@@ -26,12 +25,7 @@
 # numbered `k`, one above the log's last, as one file with ezsys's
 # `file.save` (written whole or not at all): a header line `{"conn": conn,
 # "cursor": c}`, then one `Record.to_line` per record; it stops rather than
-# overwrite a batch that exists. `Store.cursor(conn)` is the cursor in
-# the latest batch `conn` wrote, `""` when there is none, read from each
-# batch's header line alone (the file's first line feed within its first MiB,
-# else its whole text), never its records: `state/<conn>.json`, `{"batch":
-# k}`, is only a cache of where to start reading, and when the batches from
-# `k` on hold none of `conn`'s, every batch's header is read. The shards of
+# overwrite a batch that exists. The shards of
 # one size are split by source (laws/ShardHoldsOneSource.bend) under
 # `shards/<chars>/<Shard.dir(s)>/` (laws/SourceDirsAreSafeAndDistinct.bend).
 # `Store.put_shards(dir, set, ss, k)` writes a source's shards after the
@@ -530,35 +524,6 @@ def Store.lines(recs: List<&2, R.Record>) -> String:
     case Con{rec, rest}:
       R.Record.to_line(rec) ++ "\n" ++ Store.lines(rest)
 
-# the number before ".jsonl", or 0
-def Store.num.if(batch: Bool, +name: String) -> U32:
-  match batch:
-    case True{}:
-      Maybe.default(&2, U32,
-        U32.read(String.take(name, Nat.sub(String.length(name), 6n))), 0)
-    case False{}:
-      0
-
-# the number of a log batch's file name, or 0 when it is none
-def Store.num(+name: String) -> U32:
-  Store.num.if(String.ends_with(name, ".jsonl"), name)
-
-# name ahead of rest when keep
-def Store.after.if(keep: Bool, name: String, rest: List<&2, String>) -> List<&2, String>:
-  match keep:
-    case True{}:
-      name <> rest
-    case False{}:
-      rest
-
-# the names of log batches numbered above num, in name order
-def Store.after(names: List<&2, String>, +num: U32) -> List<&2, String>:
-  match names:
-    case Nil{}:
-      []
-    case Con{+name, rest}:
-      Store.after.if(U32.is_gt(Store.num(name), num), name, Store.after(rest, num))
-
 # the file of the log batch numbered num
 def Store.batch.path(num: U32) -> IO(String):
   Store.path("log/" ++ Store.pad(num) ++ ".jsonl")
@@ -788,46 +753,6 @@ def Store.batch.file(+file: String) -> IO(Batch):
     text : String <- Store.read(file)
     Store.batch.read(Store.batch.lines(String.lines(text)), file)
 
-# the bytes a header read takes: far more than a batch's header line, which
-# holds only its connector's cursor
-def Store.head.max() -> U32:
-  1048576
-
-# a batch from the first line of text, a read of its file's first bytes,
-# or, when that holds no line feed, from the whole file
-def Store.head.of(+text: String, at: Maybe<&2, U32>, +file: String) -> IO(Batch):
-  match at:
-    case Some{i}:
-      Store.batch.read(Store.batch.lines([Sys.text.truncate(text, U32.to_nat(i))]), file)
-    case None{}:
-      Store.batch.file(file)
-
-# a read of a file's first bytes, the file closed
-def Store.head.read(pair: File & Result<&1, &1, U32 & String, String>, +file: String) -> IO(Batch):
-  match pair:
-    case (handle, res):
-      do IO<Batch>:
-        File.close(handle)
-        +text : String <- Store.text(res, file)
-        Store.head.of(text, Sys.text.find(text, "\n"), file)
-
-# a batch's header from an open of its file, or stop
-def Store.head.open(res: Result<&1, &1, U32 & String, File>, +file: String) -> IO(Batch):
-  match res:
-    case Fail{(code, why)}:
-      Store.die(Batch, Sys.err.os(code, why, file))
-    case Done{handle}:
-      do IO<Batch>:
-        pair : File & Result<&1, &1, U32 & String, String> <- File.read(handle, Store.head.max())
-        Store.head.read(pair, file)
-
-# a log batch's header alone: its connector and cursor, with no records,
-# read from the file's first line without reading or parsing the records
-def Store.batch.head(+file: String) -> IO(Batch):
-  do IO<Batch>:
-    res : Result<&1, &1, U32 & String, File> <- File.open(file, "r")
-    Store.head.open(res, file)
-
 # a log batch's number and records
 type Numbered is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
   Numbered{num: U32, recs: List<&2, R.Record>}
@@ -860,6 +785,14 @@ def Store.src(chars: U32, src: String) -> IO(String):
   do IO<String>:
     dir : String <- Store.dir(chars)
     return dir ++ "/" ++ S.Shard.dir(src)
+
+# whether a source has shards of a size: the `sizes` its last batch left
+def Store.packed(chars: U32, src: String) -> IO(Bool):
+  do IO<Bool>:
+    dir : String <- Store.src(chars, src)
+    +path : String = dir ++ "/sizes"
+    res : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    Store.there.of(res, path)
 
 # the "covered" of a parsed covered.json, or 0
 def Store.mark.json(got: Maybe<&2, Value.Json>) -> U32:
@@ -1891,76 +1824,6 @@ def Store.count(chars: U32) -> IO(U32):
     names : List<&2, String> <- Store.names(dir)
     num : Nat <- Store.count.dirs(names, dir)
     return U32.from_nat(num)
-
-# the "batch" of a parsed state file, or 0
-def Store.cache.json(got: Maybe<&2, Value.Json>) -> U32:
-  match got:
-    case None{}:
-      0
-    case Some{js}:
-      Maybe.default(&2, U32, Json.as_u32(Json.get(js, "batch")), 0)
-
-# the batch state/<conn>.json names, or 0
-def Store.cache.of(res: Result<&1, &1, U32 & String, String>) -> U32:
-  match res:
-    case Fail{_err}:
-      0
-    case Done{text}:
-      Store.cache.json(Json.parse(text))
-
-# remember that log batch num holds conn's latest cursor; only a cache,
-# since the cursor itself is in the batch
-def Store.cache(conn: String, num: U32) -> IO(Unit):
-  do IO<Unit>:
-    +dir : String <- Store.path("state")
-    Store.save.in(dir, conn ++ ".json", Json.print(Json.obj([("batch", Json.num(U32.show(num)))])) ++ "\n")
-
-# cursor when it is conn's, else cur
-def Store.mine.if(hit: Bool, cursor: String, cur: String) -> String:
-  match hit:
-    case True{}:
-      cursor
-    case False{}:
-      cur
-
-# the cursor of a batch when conn wrote it, else cur
-def Store.mine(batch: Batch, +conn: String, cur: String) -> String:
-  match batch:
-    case Batch{bconn, cursor, _recs}:
-      Store.mine.if(String.eq(bconn, conn), cursor, cur)
-
-# conn's latest cursor in the named batches, in order, after cur; only
-# each batch's header line is read
-def Store.scan(names: List<&2, String>, +dir: String, +conn: String, cur: String) -> IO(String):
-  match names:
-    case Nil{}:
-      IO.pure(String, cur)
-    case Con{name, rest}:
-      do IO<String>:
-        b : Batch <- Store.batch.head(dir ++ "/" ++ name)
-        Store.scan(rest, dir, conn, Store.mine(b, conn, cur))
-
-# the cursor found from the cache, or, when none was found there, the
-# cursor found reading every batch (a cache that names no batch of conn)
-def Store.cursor.if(none: Bool, got: String, names: List<&2, String>, +dir: String, +conn: String) -> IO(String):
-  match none:
-    case False{}:
-      IO.pure(String, got)
-    case True{}:
-      Store.scan(names, dir, conn, "")
-
-# how far a connector got: the cursor in its latest log batch, "" when it
-# wrote none. The cache names a batch to start from; it and later batches
-# are read for the newest; when they hold none, every batch is read
-def Store.cursor(+conn: String) -> IO(String):
-  do IO<String>:
-    +state : String <- Store.path("state")
-    res : Result<&1, &1, U32 & String, String> <- Sys.file.read(state ++ "/" ++ conn ++ ".json")
-    +from : U32 = Store.cache.of(res)
-    +dir : String <- Store.path("log")
-    +names : List<&2, String> <- Store.names(dir)
-    +got : String <- Store.scan(Store.after(names, U32.sub(from, U32.min(from, 1))), dir, conn, "")
-    Store.cursor.if(Bool.and(String.is_empty(got), U32.is_ne(from, 0)), got, names, dir, conn)
 
 # put the directory tmp in the place of dir: the two exchanged in one step,
 # or, where the system or its mv cannot, dir renamed to old and tmp into its
