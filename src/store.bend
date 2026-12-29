@@ -1816,13 +1816,15 @@ def Store.light.of(set: Maybe<&2, K.Held>, dir: String, src: String) -> List<&2,
     case Some{K.Held{_covered, swap, frozen, tail}}:
       Store.light.go(frozen, tail, 1, dir, src, swap)
 
-# the lights of the source src in its directory when picked, else none
-def Store.light.if(picked: Bool, +dir: String, src: String) -> IO(List<&2, Light>):
+# the lights of the source in the directory name of dir when picked, else
+# none
+def Store.light.if(picked: Bool, dir: String, +name: String) -> IO(List<&2, Light>):
   match picked:
     case True{}:
+      +path = dir ++ "/" ++ name
       do IO<List<&2, Light>>:
-        set : Maybe<&2, K.Held> <- Store.set(dir)
-        return Store.light.of(set, dir, src)
+        set : Maybe<&2, K.Held> <- Store.set(path)
+        return Store.light.of(set, path, Maybe.default(&2, String, S.Shard.undir(name), ""))
     case False{}:
       IO.pure(List<&2, Light>, [])
 
@@ -1834,19 +1836,28 @@ def Store.light.dirs(names: List<&2, String>, +sels: List<&2, F.Sel>, +dir: Stri
       IO.pure(List<&2, Light>, [])
     case Con{+name, rest}:
       do IO<List<&2, Light>>:
-        ls : List<&2, Light> <- Store.light.if(F.Filter.reads(sels, name), dir ++ "/" ++ name,
-          Maybe.default(&2, String, S.Shard.undir(name), ""))
+        ls : List<&2, Light> <- Store.light.if(F.Filter.reads(sels, name), dir, name)
         more : List<&2, Light> <- Store.light.dirs(rest, sels, dir)
         return List.append(&2, Light, ls, more)
+
+# the names of the source directories to look in: those the filter names,
+# else every name the store has
+def Store.light.names(named: Maybe<&2, List<&2, String>>, dir: String) -> IO(List<&2, String>):
+  match named:
+    case Some{names}:
+      IO.pure(List<&2, String>, names)
+    case None{}:
+      Store.names(dir)
 
 # the shards of one size of every source a selector of sels picks
 # (Filter.reads; the empty prefix picks every source), as lights: source
 # directories in name order, each one's frozen shards in ascending number,
-# then its tail; a name Shard.undir reads as no source is skipped
+# then its tail; a name Shard.undir reads as no source is skipped. The store
+# is listed only when a selector is a prefix (Filter.dirs)
 def Store.light(chars: U32, +sels: List<&2, F.Sel>) -> IO(List<&2, Light>):
   do IO<List<&2, Light>>:
     +dir : String <- Store.dir(chars)
-    names : List<&2, String> <- Store.names(dir)
+    names : List<&2, String> <- Store.light.names(F.Filter.dirs(sels), dir)
     Store.light.dirs(names, sels, dir)
 
 # where the shards of lights are looked for

@@ -461,6 +461,62 @@ def Read.find(+num: U32, rs: List<&2, Read>) -> Maybe<&2, Read>:
         case Read{+shard, _inst, _labels, _ranks, _ok, _why, _pn, _pm, _cn, _ms}:
           Read.find.if(U32.is_eq(shard, num), rd, _u => Read.find(num, rest))
 
+# rd and the reads after it when it is past the number, else what later leaves
+def Read.after.if(
+  past: Bool,
+  rd: Read,
+  rest: List<&2, Read>,
+  later: Unit -> List<&2, Read>
+) -> List<&2, Read>:
+  match past:
+    case True{}:
+      rd <> rest
+    case False{}:
+      later(Unit{})
+
+# rs from its first read numbered above num on
+def Read.after(rs: List<&2, Read>, +num: U32) -> List<&2, Read>:
+  match rs:
+    case Nil{}:
+      []
+    case Con{+rd, +rest}:
+      Read.after.if(U32.is_lt(num, Read.shard(rd)), rd, rest, _u => Read.after(rest, num))
+
+# a shard beside its read, or None when it has none
+def Read.Beside() -> Data:
+  Sigma<&2, &2, S.Shard, _sh => Maybe<&2, Read>>
+
+# the reads a shard is looked for in: those left when its number is above the
+# last one's, else all of them
+def Read.beside.in(on: Bool, left: List<&2, Read>, all: List<&2, Read>) -> List<&2, Read>:
+  match on:
+    case True{}:
+      left
+    case False{}:
+      all
+
+# Read.beside of the shards after the one numbered last; left holds the reads
+# of all from the first one numbered above last on
+def Read.beside.go(
+  ss: List<&2, S.Shard>,
+  left: List<&2, Read>,
+  +all: List<&2, Read>,
+  +last: U32
+) -> List<&2, Read.Beside()>:
+  match ss:
+    case Nil{}:
+      []
+    case Con{+sh, rest}:
+      +num = Read.n(sh)
+      +here = Read.beside.in(U32.is_lt(last, num), left, all)
+      (sh, Read.find(num, here)) <> Read.beside.go(rest, Read.after(here, num), all, num)
+
+# each shard beside the first read of its number, or None when there is none
+# (laws/EachShardHasItsFirstRead.bend). While the numbers of shards and reads
+# rise, a shard's read is the next one; otherwise it is looked for in all
+def Read.beside(ss: List<&2, S.Shard>, +rs: List<&2, Read>) -> List<&2, Read.Beside()>:
+  Read.beside.go(ss, Read.after(rs, 0), rs, 0)
+
 # a found read ahead of rest, or a failed read of shard num when none was
 # found: a shard is never unread
 def Read.ordered.put(got: Maybe<&2, Read>, num: U32, rest: List<&2, Read>) -> List<&2, Read>:
@@ -470,15 +526,18 @@ def Read.ordered.put(got: Maybe<&2, Read>, num: U32, rest: List<&2, Read>) -> Li
     case Some{rd}:
       rd <> rest
 
+# Read.ordered of shards beside their reads
+def Read.ordered.of(xs: List<&2, Read.Beside()>) -> List<&2, Read>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{(sh, got), rest}:
+      Read.ordered.put(got, Read.n(sh), Read.ordered.of(rest))
+
 # one read per shard, in the shards' order: the first read of its number,
 # or a failed read when there is none
 def Read.ordered(ss: List<&2, S.Shard>, +rs: List<&2, Read>) -> List<&2, Read>:
-  match ss:
-    case Nil{}:
-      []
-    case Con{sh, rest}:
-      +num = Read.n(sh)
-      Read.ordered.put(Read.find(num, rs), num, Read.ordered(rest, rs))
+  Read.ordered.of(Read.beside(ss, rs))
 
 # the labels to resolve on a shard: those of its read when it is ok, none
 # when it failed or has no read
@@ -500,15 +559,18 @@ def Read.excerpts.add(
   (ys, total) = more
   (xs <> ys, U32.add(k, total))
 
+# Read.excerpts of shards beside their reads
+def Read.excerpts.of(xs: List<&2, Read.Beside()>) -> List<&2, List<&2, E.Ex>> & U32:
+  match xs:
+    case Nil{}:
+      ([], 0)
+    case Con{(+sh, got), rest}:
+      Read.excerpts.add(E.Excerpt.resolve(sh, Read.labels(got)), Read.excerpts.of(rest))
+
 # each shard's excerpts, in the shards' order, and the count of labels
 # the shards do not have
 def Read.excerpts(ss: List<&2, S.Shard>, +rs: List<&2, Read>) -> List<&2, List<&2, E.Ex>> & U32:
-  match ss:
-    case Nil{}:
-      ([], 0)
-    case Con{+s, rest}:
-      Read.excerpts.add(E.Excerpt.resolve(s, Read.labels(Read.find(Read.n(s), rs))),
-        Read.excerpts(rest, rs))
+  Read.excerpts.of(Read.beside(ss, rs))
 
 # milliseconds as seconds with one decimal
 def Read.secs(+ms: Nat) -> String:

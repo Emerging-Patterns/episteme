@@ -14,6 +14,7 @@ import ./proofs/CliNamesItsCommands.bend as PCliNamesItsCommands
 import ./proofs/CoverageAddsOverExcerpts.bend as PCoverageAddsOverExcerpts
 import ./proofs/CutReplyFails.bend as PCutReplyFails
 import ./proofs/DepthLimitsARankedRun.bend as PDepthLimitsARankedRun
+import ./proofs/EachShardHasItsFirstRead.bend as PEachShardHasItsFirstRead
 import ./proofs/EmptyAnswerIsOk.bend as PEmptyAnswerIsOk
 import ./proofs/EmptyIdLineIsNoRecord.bend as PEmptyIdLineIsNoRecord
 import ./proofs/EmptyParasLineIsNoRecord.bend as PEmptyParasLineIsNoRecord
@@ -44,6 +45,7 @@ import ./proofs/MedianAndMax.bend as PMedianAndMax
 import ./proofs/MedianAndMaxOfTimes.bend as PMedianAndMaxOfTimes
 import ./proofs/MergeJoinsRecordAcrossShards.bend as PMergeJoinsRecordAcrossShards
 import ./proofs/MergeOrdersByTime.bend as PMergeOrdersByTime
+import ./proofs/NamedSourcesNeedNoListing.bend as PNamedSourcesNeedNoListing
 import ./proofs/NextBestAreInPages.bend as PNextBestAreInPages
 import ./proofs/NoAuthorChangesNothing.bend as PNoAuthorChangesNothing
 import ./proofs/Non200Fails.bend as PNon200Fails

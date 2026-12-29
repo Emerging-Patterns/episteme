@@ -308,14 +308,14 @@ def Ask.load.got(got: Maybe<&2, S.Shard>, +sh: S.Shard, more: Loaded) -> Loaded:
     case None{} Loaded{hits, gone}:
       Loaded{sh <> hits, Rd.Read.n(sh) <> gone}
 
-# whether each shard of the run is read: every one, or those whose read in
-# rs named labels
-def Ask.load.wants(ss: List<&2, S.Shard>, +every: Bool, +rs: List<&2, Rd.Read>) -> List<&2, Bool>:
-  match ss:
+# whether each shard of the run, beside its read, is read from its file:
+# every one, or those whose read named labels
+def Ask.load.wants(xs: List<&2, Rd.Read.Beside()>, +every: Bool) -> List<&2, Bool>:
+  match xs:
     case Nil{}:
       []
-    case Con{sh, rest}:
-      Ask.wanted(every, Rd.Read.labels(Rd.Read.find(Rd.Read.n(sh), rs))) <> Ask.load.wants(rest, every, rs)
+    case Con{(_sh, got), rest}:
+      Ask.wanted(every, Rd.Read.labels(got)) <> Ask.load.wants(rest, every)
 
 # the lights of the shards that are read
 def Ask.load.lights(wants: List<&2, Bool>, ls: List<&2, St.Light>) -> List<&2, St.Light>:
@@ -349,7 +349,7 @@ def Ask.load(
   every: Bool,
   rs: List<&2, Rd.Read>
 ) -> IO(Loaded):
-  +wants = Ask.load.wants(ss, every, rs)
+  +wants = Ask.load.wants(Rd.Read.beside(ss, rs), every)
   do IO<Loaded>:
     gots : List<&2, Maybe<&2, S.Shard>> <- St.Store.lits(Ask.load.lights(wants, ls))
     return Ask.load.all(wants, ss, gots)

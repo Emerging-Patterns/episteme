@@ -61,6 +61,7 @@ import ./laws/CliNamesItsCommands.bend as CliNamesItsCommands
 import ./laws/CoverageAddsOverExcerpts.bend as CoverageAddsOverExcerpts
 import ./laws/CutReplyFails.bend as CutReplyFails
 import ./laws/DepthLimitsARankedRun.bend as DepthLimitsARankedRun
+import ./laws/EachShardHasItsFirstRead.bend as EachShardHasItsFirstRead
 import ./laws/EmptyAnswerIsOk.bend as EmptyAnswerIsOk
 import ./laws/EmptyIdLineIsNoRecord.bend as EmptyIdLineIsNoRecord
 import ./laws/EmptyParasLineIsNoRecord.bend as EmptyParasLineIsNoRecord
@@ -91,6 +92,7 @@ import ./laws/MedianAndMax.bend as MedianAndMax
 import ./laws/MedianAndMaxOfTimes.bend as MedianAndMaxOfTimes
 import ./laws/MergeJoinsRecordAcrossShards.bend as MergeJoinsRecordAcrossShards
 import ./laws/MergeOrdersByTime.bend as MergeOrdersByTime
+import ./laws/NamedSourcesNeedNoListing.bend as NamedSourcesNeedNoListing
 import ./laws/NextBestAreInPages.bend as NextBestAreInPages
 import ./laws/NoAuthorChangesNothing.bend as NoAuthorChangesNothing
 import ./laws/Non200Fails.bend as Non200Fails
