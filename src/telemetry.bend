@@ -182,8 +182,13 @@ def Tele.chars.of(sh: S.Shard) -> U32:
       chars
 
 # Tele.shard of the shard named source and n
-def Tele.shard.at(source: String, num: U32, +sh: S.Shard, paras: Nat, +rs: List<&2, Rd.Read>) -> Value.Json:
-  +got = Rd.Read.find(Rd.Read.n(sh), rs)
+def Tele.shard.at(
+  source: String,
+  num: U32,
+  +sh: S.Shard,
+  paras: Nat,
+  +got: Maybe<&2, Rd.Read>
+) -> Value.Json:
   name : List<&1, String & Value.Json> = [("source", Json.str(source)), ("n", Tele.u32(num)),
     ("chars", Tele.u32(Tele.chars.of(sh))), ("paras", Tele.nat(paras))]
   Json.obj(List.append(&1, String & Value.Json, name,
@@ -193,22 +198,21 @@ def Tele.shard.at(source: String, num: U32, +sh: S.Shard, paras: Nat, +rs: List<
 # a shard of the run as JSON: its own name, what went in (its code points
 # and its paragraph count paras), its read, and what came out (the
 # paragraphs its labels kept and their code points)
-def Tele.shard(+sh: S.Shard, paras: Nat, nm: Rd.Name, +rs: List<&2, Rd.Read>) -> Value.Json:
+def Tele.shard(sh: S.Shard, paras: Nat, nm: Rd.Name, got: Maybe<&2, Rd.Read>) -> Value.Json:
   match nm:
     case Rd.Name{source, num}:
-      Tele.shard.at(source, num, sh, paras, rs)
+      Tele.shard.at(source, num, sh, paras, got)
 
-# the run's shards as JSON, beside their paragraph counts and their own
-# names, in run order
+# the run's shards, each beside its read, as JSON, beside their paragraph
+# counts and their own names, in run order
 def Tele.shards(
-  hits: List<&2, S.Shard>,
+  hits: List<&2, Rd.Read.Beside()>,
   ps: List<&2, Nat>,
-  names: List<&2, Rd.Name>,
-  +rs: List<&2, Rd.Read>
+  names: List<&2, Rd.Name>
 ) -> List<&2, Value.Json>:
   match hits ps names:
-    case Con{sh, more} Con{paras, later} Con{nm, rest}:
-      Tele.shard(sh, paras, nm, rs) <> Tele.shards(more, later, rest, rs)
+    case Con{(sh, got), more} Con{paras, later} Con{nm, rest}:
+      Tele.shard(sh, paras, nm, got) <> Tele.shards(more, later, rest)
     case _ _ _:
       []
 
@@ -270,7 +274,7 @@ def Tele.fields(
 ) -> List<&1, String & Value.Json>:
   List.append(&1, String & Value.Json, Tele.asked(q), [
     ("sources", Json.arr(Tele.size.all(Tele.sizes(all, ap)))),
-    ("shards", Json.arr(Tele.shards(hits, hp, names, rs))),
+    ("shards", Json.arr(Tele.shards(Rd.Read.beside(hits, rs), hp, names))),
     ("in_chars", Tele.nat(Tele.chars(hits))),
     ("excerpts", Tele.nat(List.length(&2, E.Ex, xs))),
     ("out_chars", Tele.nat(Sc.Score.chars(xs))),

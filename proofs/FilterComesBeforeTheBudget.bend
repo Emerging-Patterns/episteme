@@ -9,6 +9,7 @@ import ../src/read.bend as Rd
 import ../src/rank.bend as Rk
 import ../src/answer.bend as An
 import ../laws/FilterComesBeforeTheBudget.bend as Laws
+import ../laws/EachShardHasItsFirstRead.bend as L1
 import ../laws/defs/AnsweredParagraphs.bend as D3
 import ../laws/defs/ListMembership.bend as D2
 import ../laws/defs/Specification.bend as D1
@@ -19,6 +20,7 @@ import ./lemmas/OffsetsHeld.bend as M5
 import ./lemmas/PackingSteps.bend as M6
 import ./lemmas/TakeAndAppend.bend as M3
 import ./MergeOrdersByTime.bend as P1
+import ./EachShardHasItsFirstRead.bend as P4
 import ./QuestionsRunWhileIngestWrites.bend as P2
 import ./ResolveKeepsNamedParagraphs.bend as P3
 import ../laws/ResolveKeepsNamedParagraphs.bend as L3
@@ -1033,8 +1035,9 @@ def add_fit(
         case (+yss, _n):
           fit_app(xs, List.concat(&2, E.Ex, yss), since, who, hg, hm)
 
-# the excerpts of shards of the run, of clean reads, fit
-law excerpts_fit:
+# the excerpts of shards of the run, each beside its read, of clean reads,
+# fit
+law beside_fit:
   for ss: List<&2, S.Shard>
   for +hits: List<&2, S.Shard>
   for ha: M1.All(S.Shard, x => D2.Elem(S.Shard, x, hits), ss)
@@ -1042,9 +1045,9 @@ law excerpts_fit:
   for +since: Maybe<&2, String>
   for +who: List<&2, String>
   for +h: {clean_reads(rs, An.Answer.outs(hits, since, who)) == True{} : Bool}
-  {D3.all_fit(List.concat(&2, E.Ex, lists(Rd.Read.excerpts(ss, rs))), since, who) == True{} : Bool}
+  {D3.all_fit(List.concat(&2, E.Ex, lists(Rd.Read.excerpts.of(L1.looked_up(ss, rs)))), since, who) == True{} : Bool}
 
-def excerpts_fit(ss, hits, ha, rs, since, who, h):
+def beside_fit(ss, hits, ha, rs, since, who, h):
   match ss:
     case Nil{}:
       {==}
@@ -1052,11 +1055,25 @@ def excerpts_fit(ss, hits, ha, rs, since, who, h):
       match ha:
         case (hs, more):
           +ls = Rd.Read.labels(Rd.Read.find(Rd.Read.n(s), rs))
-          add_fit(E.Excerpt.resolve(s, ls), Rd.Read.excerpts(rest, rs), since, who,
+          add_fit(E.Excerpt.resolve(s, ls), Rd.Read.excerpts.of(L1.looked_up(rest, rs)), since, who,
             resolved_fit(s, ls, since, who,
               shard_clean(hits, s, hs, since, who, ls,
                 found_clean(rs, Rd.Read.n(s), An.Answer.outs(hits, since, who), h))),
-            excerpts_fit(rest, hits, more, rs, since, who, h))
+            beside_fit(rest, hits, more, rs, since, who, h))
+
+# the excerpts of shards of the run, of clean reads, fit
+def excerpts_fit(
+  +ss: List<&2, S.Shard>,
+  +hits: List<&2, S.Shard>,
+  ha: M1.All(S.Shard, x => D2.Elem(S.Shard, x, hits), ss),
+  +rs: List<&2, Rd.Read>,
+  +since: Maybe<&2, String>,
+  +who: List<&2, String>,
+  h: {clean_reads(rs, An.Answer.outs(hits, since, who)) == True{} : Bool}
+) -> {D3.all_fit(List.concat(&2, E.Ex, lists(Rd.Read.excerpts(ss, rs))), since, who) == True{} : Bool}:
+  %Equal.sym(List<&2, Rd.Read.Beside()>, Rd.Read.beside(ss, rs), L1.looked_up(ss, rs), P4.go_looked_up(ss, rs, 0))
+    : {D3.all_fit(List.concat(&2, E.Ex, lists(Rd.Read.excerpts.of(_))), since, who) == True{} : Bool}
+  beside_fit(ss, hits, ha, rs, since, who, h)
 
 # each of xs is one of them and x
 def all_more(

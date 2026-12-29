@@ -84,14 +84,17 @@ def Rank.read(sh: S.Shard, got: Maybe<&2, Rd.Read>) -> List<&2, Item>:
         case Rd.Read{_shard, _inst, labels, ranks, ok, _why, _pn, _pm, _cn, _ms}:
           Rank.read.if(ok, sh, labels, ranks)
 
-# one item per label of every ok read of the shards, in shard order
-def Rank.items(ss: List<&2, S.Shard>, +rs: List<&2, Rd.Read>) -> List<&2, Item>:
-  match ss:
+# Rank.items of shards beside their reads
+def Rank.items.of(xs: List<&2, Rd.Read.Beside()>) -> List<&2, Item>:
+  match xs:
     case Nil{}:
       []
-    case Con{+sh, rest}:
-      List.append(&2, Item, Rank.read(sh, Rd.Read.find(Rd.Read.n(sh), rs)),
-        Rank.items(rest, rs))
+    case Con{(sh, got), rest}:
+      List.append(&2, Item, Rank.read(sh, got), Rank.items.of(rest))
+
+# one item per label of every ok read of the shards, in shard order
+def Rank.items(ss: List<&2, S.Shard>, +rs: List<&2, Rd.Read>) -> List<&2, Item>:
+  Rank.items.of(Rd.Read.beside(ss, rs))
 
 # chars when hit, else nothing
 def Rank.cost.if(hit: Bool, chars: Nat) -> Nat:
