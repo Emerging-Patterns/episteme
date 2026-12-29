@@ -57,8 +57,8 @@
 # `Ingest.run(conn, xs, c)` syncs (a no-op after the sync the ingest began
 # with), reports on stderr each record of `xs` that `Record.fits` rejects, and
 # when `Record.fitting(xs)` is not empty appends it as one batch with cursor
-# `c`, packs that batch the same way, moves the mark to it, and caches the
-# batch number in `state/<conn>.json`; when it is empty it writes nothing. It
+# `c`, packs that batch the same way and moves the mark to it; when it is
+# empty it writes nothing. It
 # answers how many records it appended. `Ingest.reshard` (`episteme ingest
 # --reshard`) removes `shards/<chars>/covered.json`, then `shards/<chars>/`
 # and `repack/<chars>/`, for the configured size, and `ids/noted`, and syncs
@@ -391,7 +391,6 @@ def Ingest.write(
         St.Store.append(num, conn, cursor, fresh)
         Ingest.pack(had, cap, [St.Numbered{num, fresh}], num)
         St.Store.ids.catch(num, False{})
-        St.Store.cache(conn, num)
         return U32.from_nat(List.length(&2, R.Record, fresh))
 
 # ingest a connector's records: the shards catch up with the log, then
