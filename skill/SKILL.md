@@ -54,7 +54,7 @@ Each thing is said once. A line `## <source>` names the source of the excerpts u
 
 ## Failures
 
-The footer reads `shards: <n> read, <k> failed`, then `failed <source> shard <n> at <url>: <why>` per failed shard. A failed shard was not read: **report it with your answer, and never treat its gap as "the record says nothing"**. Exit 1 means some shard failed.
+The footer reads `shards: <n> read, <k> failed`, then `failed <source> shard <n> at <url>: <why>` per failed shard. A failed shard was not read: **report it with your answer, and never treat its gap as "the record says nothing"**. Exit 1 means some shard failed. A refusal that says the record was not searched, or a last line that says nothing is printed, is no answer either: ask again, or with a narrower filter.
 
 Exit 2 with `skipping <url>: ...` means no reader is up. Tell the user rather than starting one.
 

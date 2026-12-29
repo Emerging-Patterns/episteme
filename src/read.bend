@@ -742,6 +742,89 @@ def Read.first(told: List<&2, Maybe<&2, List<&2, Read>>>) -> Maybe<&2, List<&2, 
         case None{}:
           Read.first(rest)
 
+# --- a run no reader ranked (laws/UnrankedRunIsSaid.bend) ---
+
+# what a reader made of a run's notice: it ranked the run, and told what it
+# told of its reads and a note for whoever asked; or it ranks no run, and
+# reads each shard it is sent; or it could not, and why
+type Heard is Data:
+  Ranked{told: Maybe<&2, List<&2, Read>>, note: String}
+  Alone{}
+  Broke{why: String}
+
+# a string that is there, cut for a line, else ""
+def Read.note.cut(got: Maybe<&2, String>) -> String:
+  match got:
+    case None{}:
+      ""
+    case Some{text}:
+      Read.clip(text)
+
+# the note a parsed notice answer holds, or ""
+def Read.note.of(got: Maybe<&2, Value.Json>) -> String:
+  match got:
+    case None{}:
+      ""
+    case Some{js}:
+      Read.note.cut(Json.as_str(Json.get(js, "note")))
+
+# the note of a run's answer, note that of one instance and later that of
+# those after it: the one whose reads the run takes (`Read.first`)
+def Read.note.first(told: Maybe<&2, List<&2, Read>>, note: String, later: String) -> String:
+  match told:
+    case Some{_rs}:
+      note
+    case None{}:
+      later
+
+# what a notice answer that did not rank the run says, broke whether its
+# status is 500 or more
+def Read.heard.not(broke: Bool, status: U32, text: String) -> Heard:
+  match broke:
+    case True{}:
+      Broke{String.concat(["HTTP ", U32.show(status), ": ", Read.clip(text)])}
+    case False{}:
+      Alone{}
+
+# Read.heard once the answer is known to say ranked or not
+def Read.heard.if(ranked: Bool, +status: U32, +text: String, names: List<&2, Name>, inst: String) -> Heard:
+  match ranked:
+    case True{}:
+      Ranked{Read.told(status, text, names, inst), Read.note.of(Json.parse(text))}
+    case False{}:
+      Read.heard.not(U32.is_ge(status, 500), status, text)
+
+# what the answer to a run notice for the shards named, by its status and
+# body, says the reader at inst made of the run
+def Read.heard(+status: U32, +text: String, names: List<&2, Name>, inst: String) -> Heard:
+  Read.heard.if(Read.ranked(status, text), status, text, names, inst)
+
+# a reader that is up and could not rank a run it was told of, and why
+type Unread is Data:
+  Unread{url: String, why: String}
+
+# why a question was not answered: no reader is up, or the first that is
+# could not rank its run
+def Read.refusal(up: List<&2, Unread>) -> String:
+  match up:
+    case Nil{}:
+      "no reader instance is healthy"
+    case Con{one, _rest}:
+      match one:
+        case Unread{url, why}:
+          String.concat(["the record was not searched: the reader at ", url, " could not rank the run: ", why])
+
+# the line of a footer that says the readers named paragraphs and none is
+# printed, "" unless that is so
+def Read.unprinted(printed: List<&2, E.Ex>, named: List<&2, E.Ex>) -> String:
+  match printed named:
+    case Nil{} Con{_x, _rest}:
+      "nothing is printed, and the readers did name paragraphs: more than a question prints, none ranked before the rest"
+    case Nil{} Nil{}:
+      ""
+    case Con{_x, _rest} _:
+      ""
+
 # the body of POST <url>/v1/episteme/read: the question and a shard's own
 # name, for a reader that ranked the run
 def Read.named(nm: Name, question: String) -> Value.Json:
@@ -805,11 +888,20 @@ def Read.footer(+rs: List<&2, Read>, names: List<&2, Name>, unknown: U32, ms: Na
 
 # --- files and JSON ---
 
-# the line after the printed excerpts of a run that is not whole: where all
-# the readers named was written (dir, the run's directory, and name, its
-# name under runs/), and how a run file is shown
-def Read.more(dir: String, name: String) -> String:
-  String.concat(["\nThe readers named more than is printed above: the best ranked is printed, and all of it is in ",
+# where a run that is not whole says all the readers named was written, by
+# whether any of it is printed above
+def Read.more.head(printed: Bool) -> String:
+  match printed:
+    case True{}:
+      "\nThe readers named more than is printed above: the best ranked is printed, and all of it is in "
+    case False{}:
+      "\nNothing is printed above: the readers named more than a question prints and ranked none of it before the rest. All of it is in "
+
+# the line after the printed excerpts (any, whether there are some) of a run
+# that is not whole: where all the readers named was written (dir, the run's
+# directory, and name, its name under runs/), and how a run file is shown
+def Read.more(printed: Bool, dir: String, name: String) -> String:
+  String.concat([Read.more.head(printed),
     dir, "/ (one file per source, in time order; INDEX.md lists them). The next best are its page-2.md",
     " and on, best first; `episteme show runs/", name, "/<file>` prints one of its files"])
 

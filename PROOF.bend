@@ -107,3 +107,4 @@ import ./proofs/TotalsRowOfTwo.bend as PTotalsRowOfTwo
 import ./proofs/TotalSumsRows.bend as PTotalSumsRows
 import ./proofs/TouchingSpanNotRecalled.bend as PTouchingSpanNotRecalled
 import ./proofs/TruncatedLineIsNoRecord.bend as PTruncatedLineIsNoRecord
+import ./proofs/UnrankedRunIsSaid.bend as PUnrankedRunIsSaid
