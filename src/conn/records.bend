@@ -50,8 +50,8 @@ def Records.parsed(res: Result<&2, &2, U32, List<&2, R.Record>>, +path: String) 
 def Records.source(+cap: U32, complete: Bool, +src: String, recs: List<&2, R.Record>) -> IO(Unit):
   do IO<Unit>:
     +dir : String <- St.Store.src(cap, src)
-    ss : List<&2, S.Shard> <- St.Store.held(dir)
-    n : U32 <- In.Ingest.run("records", I.Intake.plan(complete, L.Live.held(ss),
+    +ss : List<&2, S.Shard> <- St.Store.held(dir)
+    n : U32 <- In.Ingest.run(Some{In.Had{src, ss}}, "records", I.Intake.plan(complete, L.Live.held(ss),
       I.Intake.last(I.Intake.of_source(src, recs))), "")
     IO.print(src ++ ": " ++ U32.show(n) ++ " records")
 

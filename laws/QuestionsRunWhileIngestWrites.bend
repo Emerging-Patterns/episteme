@@ -20,7 +20,8 @@
 # `seen_unranked`), so an answer never holds a part of a batch. What the
 # `sizes` file
 # says after a batch is what it says of the whole source packed at once
-# (`set_extends`).
+# (`set_extends`), and how many paragraphs a shard has there is how many
+# labels it has (`size_labels`).
 #
 # A source one of whose records was changed or removed is packed again from
 # shard 1, and its shards are then other shards. They are written beside its
@@ -140,6 +141,17 @@ def among(sh: S.Shard, ss: List<&2, S.Shard>) -> Data:
       Empty
     case Con{head, rest}:
       Either<&2, &2, {sh == head : S.Shard}, among(sh, rest)>
+
+# how many labels a size says its shard has
+def counted(sz: K.Sz) -> U32:
+  match sz:
+    case K.Sz{_chars, paras, _last, _recs}:
+      paras
+
+# LAW: a shard's size says how many labels it has
+law size_labels:
+  for sh: S.Shard
+  {counted(K.Packed.size(sh)) == U32.from_nat(List.length(&2, S.Shard.Label(), S.Shard.labels(sh))) : U32}
 
 # LAW: what the code makes of the texts of a source's files is the shard that
 # is found there: the tail read, or, when that has another number, the shard

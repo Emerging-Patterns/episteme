@@ -5,6 +5,8 @@
 # sees the shards of before a batch or of after it
 # (laws/QuestionsRunWhileIngestWrites.bend). Pure: no IO.
 import Base
+import ./para.bend as P
+import ./record.bend as R
 import ./shard.bend as S
 import ./excerpt.bend as E
 import ezjson@1.6.0.0/main.bend as Json
@@ -53,12 +55,20 @@ def Packed.last(its: List<&2, S.Item>, +floor: String) -> String:
         case S.Item{rec, _from, _upto}:
           Packed.last(rest, Packed.later(E.Excerpt.ts(rec), floor))
 
+# how many paragraphs items hold: as many as a shard of them has labels
+# (laws/QuestionsRunWhileIngestWrites.bend, size_labels)
+def Packed.paras(its: List<&2, S.Item>) -> Nat:
+  match its:
+    case Nil{}:
+      0n
+    case Con{it, rest}:
+      Nat.add(List.length(&2, P.Para, S.Shard.item.paras(it)), Packed.paras(rest))
+
 # a shard's size
-def Packed.size(+sh: S.Shard) -> Sz:
+def Packed.size(sh: S.Shard) -> Sz:
   match sh:
     case S.Shard{_n, +items, _sources, chars, _frozen}:
-      Sz{chars, U32.from_nat(List.length(&2, S.Shard.Label(), S.Shard.labels(sh))),
-        Packed.last(items, ""), Packed.starts(items)}
+      Sz{chars, U32.from_nat(Packed.paras(items)), Packed.last(items, ""), Packed.starts(items)}
 
 # whether a shard is frozen
 def Packed.is_frozen(sh: S.Shard) -> Bool:
@@ -82,13 +92,13 @@ def Packed.frozen(ss: List<&2, S.Shard>) -> List<&2, Sz>:
     case Con{+sh, rest}:
       Packed.keep(Packed.is_frozen(sh), Packed.size(sh), Packed.frozen(rest))
 
-# sz unless the shard it is of is frozen, else what the rest gives
-def Packed.open.if(frozen: Bool, sz: Sz, rest: Sz) -> Sz:
+# the size of sh unless it is frozen, else what the rest gives
+def Packed.open.if(frozen: Bool, sh: S.Shard, rest: Sz) -> Sz:
   match frozen:
     case True{}:
       rest
     case False{}:
-      sz
+      Packed.size(sh)
 
 # the size of the tail among ss, its first shard that is not frozen; that of
 # an empty shard when every one is
@@ -97,7 +107,7 @@ def Packed.open(ss: List<&2, S.Shard>) -> Sz:
     case Nil{}:
       Sz{0, 0, "", 0}
     case Con{+sh, rest}:
-      Packed.open.if(Packed.is_frozen(sh), Packed.size(sh), Packed.open(rest))
+      Packed.open.if(Packed.is_frozen(sh), sh, Packed.open(rest))
 
 # the set of a source whose frozen shards before ss have the sizes old: ss
 # are the shards written after them, the tail last
@@ -335,6 +345,133 @@ def Packed.fork(cuts: Nat, +tss: List<&2, Texts>) -> List<&2, Maybe<&2, S.Shard>
       +half = Packed.half(List.length(&2, Texts, tss))
       a b = Packed.fork(less, List.take(&2, Texts, tss, half)) Packed.fork(less, List.drop(&2, Texts, tss, half))
       List.append(&2, Maybe<&2, S.Shard>, a, b)
+
+# --- a source packed again ---
+
+# whether two paragraphs are the same
+def Packed.same.para(one: P.Para, two: P.Para) -> Bool:
+  match one two:
+    case P.Para{an, as, ae, at} P.Para{bn, bs, be, bt}:
+      Bool.and(U32.is_eq(an, bn), Bool.and(U32.is_eq(as, bs), Bool.and(U32.is_eq(ae, be), String.eq(at, bt))))
+
+# whether two lists of paragraphs are the same
+def Packed.same.paras(ones: List<&2, P.Para>, twos: List<&2, P.Para>) -> Bool:
+  match ones twos:
+    case Nil{} Nil{}:
+      True{}
+    case Con{one, rest} Con{two, more}:
+      Bool.and(Packed.same.para(one, two), Packed.same.paras(rest, more))
+    case _ _:
+      False{}
+
+# whether two records are the same in every field
+def Packed.same.rec(one: R.Record, two: R.Record) -> Bool:
+  match one two:
+    case R.Record{a1, a2, a3, a4, a5, a6, a7, a8} R.Record{b1, b2, b3, b4, b5, b6, b7, b8}:
+      Bool.and(String.eq(a1, b1), Bool.and(String.eq(a2, b2), Bool.and(String.eq(a3, b3), Bool.and(String.eq(a4, b4),
+        Bool.and(String.eq(a5, b5), Bool.and(String.eq(a6, b6),
+        Bool.and(Packed.same.paras(a7, b7), String.eq(a8, b8))))))))
+
+# whether two items are the same
+def Packed.same.item(one: S.Item, two: S.Item) -> Bool:
+  match one two:
+    case S.Item{ar, af, au} S.Item{br, bf, bu}:
+      Bool.and(U32.is_eq(af, bf), Bool.and(U32.is_eq(au, bu), Packed.same.rec(ar, br)))
+
+# whether two lists of items are the same
+def Packed.same.items(ones: List<&2, S.Item>, twos: List<&2, S.Item>) -> Bool:
+  match ones twos:
+    case Nil{} Nil{}:
+      True{}
+    case Con{one, rest} Con{two, more}:
+      Bool.and(Packed.same.item(one, two), Packed.same.items(rest, more))
+    case _ _:
+      False{}
+
+# whether two lists of texts are the same
+def Packed.same.texts(ones: List<&2, String>, twos: List<&2, String>) -> Bool:
+  match ones twos:
+    case Nil{} Nil{}:
+      True{}
+    case Con{one, rest} Con{two, more}:
+      Bool.and(String.eq(one, two), Packed.same.texts(rest, more))
+    case _ _:
+      False{}
+
+# whether two shards are frozen and the same
+def Packed.same(one: S.Shard, two: S.Shard) -> Bool:
+  match one two:
+    case S.Shard{an, ai, as, ac, True{}} S.Shard{bn, bi, bs, bc, True{}}:
+      Bool.and(U32.is_eq(an, bn), Bool.and(U32.is_eq(ac, bc), Bool.and(Packed.same.texts(as, bs),
+        Packed.same.items(ai, bi))))
+    case _ _:
+      False{}
+
+# where a shard of a source packed again comes from: the file the source has
+# for the number, or its own, saved
+type Put is Data:
+  Link{num: U32}
+  Save{sh: S.Shard}
+
+# the number of a shard
+def Packed.num(sh: S.Shard) -> U32:
+  match sh:
+    case S.Shard{n, _items, _sources, _chars, _frozen}:
+      n
+
+# a shard linked when same, else saved
+def Packed.put(same: Bool, sh: S.Shard) -> Put:
+  match same:
+    case True{}:
+      Link{Packed.num(sh)}
+    case False{}:
+      Save{sh}
+
+# where each of the shards news of a source packed again comes from, olds
+# being those it had: a frozen one that is as it was is not written again
+def Packed.puts(olds: List<&2, S.Shard>, news: List<&2, S.Shard>) -> List<&2, Put>:
+  match olds news:
+    case Con{old, rest} Con{+new, more}:
+      Packed.put(Packed.same(old, new), new) <> Packed.puts(rest, more)
+    case Nil{} Con{new, more}:
+      Save{new} <> Packed.puts([], more)
+    case _ Nil{}:
+      []
+
+# Packed.puts, both lists cut in two cuts times and the halves compared side
+# by side, as Packed.fork reads
+def Packed.puts.fork(cuts: Nat, +olds: List<&2, S.Shard>, +news: List<&2, S.Shard>) -> List<&2, Put>:
+  match cuts:
+    case 0n:
+      Packed.puts(olds, news)
+    case 1n++less:
+      +half = Packed.half(List.length(&2, S.Shard, news))
+      +ones = List.drop(&2, S.Shard, olds, half)
+      +twos = List.drop(&2, S.Shard, news, half)
+      +o = List.take(&2, S.Shard, olds, half)
+      +n = List.take(&2, S.Shard, news, half)
+      a b = Packed.puts.fork(less, o, n) Packed.puts.fork(less, ones, twos)
+      List.append(&2, Put, a, b)
+
+# the numbers of the shards that are linked
+def Packed.links(ps: List<&2, Put>) -> List<&2, U32>:
+  match ps:
+    case Nil{}:
+      []
+    case Con{Link{num}, rest}:
+      num <> Packed.links(rest)
+    case Con{Save{_sh}, rest}:
+      Packed.links(rest)
+
+# the shards that are saved
+def Packed.saves(ps: List<&2, Put>) -> List<&2, S.Shard>:
+  match ps:
+    case Nil{}:
+      []
+    case Con{Link{_num}, rest}:
+      Packed.saves(rest)
+    case Con{Save{sh}, rest}:
+      sh <> Packed.saves(rest)
 
 # --- shards of the source a question began with ---
 
