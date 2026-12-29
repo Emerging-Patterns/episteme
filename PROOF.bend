@@ -45,6 +45,7 @@ import ./proofs/MedianAndMax.bend as PMedianAndMax
 import ./proofs/MedianAndMaxOfTimes.bend as PMedianAndMaxOfTimes
 import ./proofs/MergeJoinsRecordAcrossShards.bend as PMergeJoinsRecordAcrossShards
 import ./proofs/MergeOrdersByTime.bend as PMergeOrdersByTime
+import ./proofs/NamedSourcesNeedNoListing.bend as PNamedSourcesNeedNoListing
 import ./proofs/NextBestAreInPages.bend as PNextBestAreInPages
 import ./proofs/NoAuthorChangesNothing.bend as PNoAuthorChangesNothing
 import ./proofs/Non200Fails.bend as PNon200Fails

@@ -92,6 +92,7 @@ import ./laws/MedianAndMax.bend as MedianAndMax
 import ./laws/MedianAndMaxOfTimes.bend as MedianAndMaxOfTimes
 import ./laws/MergeJoinsRecordAcrossShards.bend as MergeJoinsRecordAcrossShards
 import ./laws/MergeOrdersByTime.bend as MergeOrdersByTime
+import ./laws/NamedSourcesNeedNoListing.bend as NamedSourcesNeedNoListing
 import ./laws/NextBestAreInPages.bend as NextBestAreInPages
 import ./laws/NoAuthorChangesNothing.bend as NoAuthorChangesNothing
 import ./laws/Non200Fails.bend as Non200Fails

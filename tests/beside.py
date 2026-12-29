@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """Questions asked of a store while an ingest writes it, against a reader of
 the test's own that names every paragraph holding a word. One loop ingests
-batches: a source that grows, one of whose records is changed, one that
-loses records and gets them back, one whose ids name no source, and new ones;
-two loops ask, one lists the sources and one shows ids that name none, which
-gives the record as some batch left it, the last written when it began or a
-later one. No question or list may be refused, and what each gives of a
-source has to be what the store gives when nothing writes it, after the last
-batch packed when it began or after a later one: never a part of a batch,
-and never a source packed again while it was read, nor between the readings
-of two of its shards. A question over a source packed again each time it was
-asked may end with that source's reads failed.
+batches: a source that grows, one of whose records is changed, one that loses
+records and gets them back, one whose ids name no source, and new ones; two
+loops ask, by turns with a prefix and with each source's name, one lists the
+sources and one shows ids that name none, which gives the record as some batch
+left it, the last written when it began or a later one. No question or list
+may be refused, and what each gives of a source has to be what the store gives
+when nothing writes it, after the last batch packed when it began or after a
+later one: never a part of a batch, and never a source packed again while it
+was read, nor between the readings of two of its shards. A question over a
+source packed again each time it was asked may end with that source's reads
+failed.
 usage: beside.py [rounds]; EPISTEME names the binary (default
 bin/episteme)."""
-import collections, json, os, shutil, subprocess, sys, tempfile, threading
+import collections, itertools, json, os, shutil, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -96,9 +97,14 @@ def ingest(home, batch):
     assert ran.returncode == 0, "ingest: " + ran.stderr
 
 
+# every source by one prefix, for which the store is listed, and each by its
+# name, those not made yet too, for which it is not
+FILTERS = itertools.cycle(["s/", ",".join(["s/shrinks", "s/grows", "s/changes", "s/loose", "s/one"] + ["s/new%d" % r for r in range(ROUNDS)])])
+
+
 def answer(home):
     """a question's exit code, its stderr and its paragraphs by source"""
-    ran = episteme(home, "ask", "--json", "--filter", "s/", home + " which lines hold the word")
+    ran = episteme(home, "ask", "--json", "--filter", next(FILTERS), home + " which lines hold the word")
     got = collections.defaultdict(list)
     for e in json.loads(ran.stdout)["excerpts"] if ran.stdout else []:
         got[e["source"]].append((e["id"], json.dumps(e["paras"])))

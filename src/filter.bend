@@ -75,6 +75,25 @@ def Filter.reads.of(+sels: List<&2, Sel>, got: Maybe<&2, String>) -> Bool:
 def Filter.reads(+sels: List<&2, Sel>, +name: String) -> Bool:
   Filter.reads.of(sels, S.Shard.undir(name))
 
+# the directory of the source sel names among those of the others, or None
+# when sel is a prefix or one of the others is
+def Filter.dirs.put(sel: Sel, more: Maybe<&2, List<&2, String>>) -> Maybe<&2, List<&2, String>>:
+  match sel more:
+    case Exact{text} Some{names}:
+      Some{S.Shard.insert(names, S.Shard.dir(text))}
+    case _ _:
+      None{}
+
+# the directories of the sources sels names, in name order, each once, or
+# None when a selector is a prefix: which sources it selects only a listing
+# says (laws/NamedSourcesNeedNoListing.bend)
+def Filter.dirs(sels: List<&2, Sel>) -> Maybe<&2, List<&2, String>>:
+  match sels:
+    case Nil{}:
+      Some{[]}
+    case Con{sel, rest}:
+      Filter.dirs.put(sel, Filter.dirs(rest))
+
 # True when a shard with these sources is read: some selector of sels selects
 # one of them
 def Filter.hits(+sels: List<&2, Sel>, sources: List<&2, String>) -> Bool:
