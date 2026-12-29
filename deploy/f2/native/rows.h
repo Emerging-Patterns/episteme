@@ -73,17 +73,67 @@ static void conv_k(dim3 grid, const bf16 *lin, int each, const bf16 *const *conv
     }
 }
 
+// a head's output over its root mean square, times the norm's weight and the activation of z
+static void gated(const float *o, const bf16 *zs, const float *w, bf16 *y, bool H) {
+    const float rs = rsqrtf(squares(o, LD) * (1.f / LD) + EPS);
+    float z[LD];
+    widen(zs, H, LD, z);
+#pragma omp simd
+    for (int j = 0; j < LD; j++) z[j] = rbf(w[j] * rbf(o[j] * rs)) * (z[j] * sigm(z[j]));
+    narrow(z, H, LD, y);
+}
+
 static void pgate_k(dim3 grid, const float *say, int TP, const bf16 *lin, const float *w, bf16 *y) {
 #pragma omp parallel for
     for (long i = 0; i < (long)grid.x; i++) {
         const size_t r = i / LH, hd = i % LH;
-        const float *o = say + (hd * TP + r + (r / CH + hd * TP / CH + 1) * CH) * LD, rs = rsqrtf(squares(o, LD) * (1.f / LD) + EPS);
-        float z[LD];
-        widen(lin + r * LIN + LQKV + hd * LD, false, LD, z);
-#pragma omp simd
-        for (int j = 0; j < LD; j++) z[j] = rbf(w[j] * rbf(o[j] * rs)) * (z[j] * sigm(z[j]));
-        narrow(z, false, LD, y + i * LD);
+        gated(say + (hd * TP + r + (r / CH + hd * TP / CH + 1) * CH) * LD, lin + r * LIN + LQKV + hd * LD, w, y + i * LD, false);
     }
+}
+
+static void gate_k(dim3 grid, const float *out, const bf16 *lin, int each, int N, const float *w, bf16 *y, bool H) {
+#pragma omp parallel for
+    for (long i = 0; i < (long)grid.x; i++) {
+        const size_t r = i / LH, hd = i % LH;
+        gated(out + i * LD, lin + (each ? r : r % N) * LIN + LQKV + hd * LD, w, y + i * LD, H);
+    }
+}
+
+static void soft_k(dim3 grid, bf16 *Lb, const int *Ts, const int *off, const float *const *vscale, const bf16 *Qp, const bf16 *Ko, int N, int same,
+                   const int *start, float scaling, float *wown) {
+#pragma omp parallel for collapse(2) schedule(dynamic, 4)
+    for (long sg = 0; sg < (long)grid.y; sg++)
+        for (long row = 0; row < (long)grid.x; row++) {
+            const int each = NQ / NG, T = Ts[sg], n = row % N, before = std::min(n + 1, same), L = before + (n >= same ? n - start[n] + 1 : 0);
+            const size_t b = sg / NG, g = sg % NG;
+            const float *vs = vscale[sg];
+            bf16 *lb = Lb + (size_t)off[sg] * each * N + (size_t)row * T;
+            float *to = wown + ((size_t)sg * each * N + row) * N, q[HD], k[HD];
+            static thread_local Kept kept;
+            float *p = (float *)kept.of((size_t)(T + L) * 4), *lg = p + T, m = -INFINITY, sum = 0;
+            widen(lb, !vs, T, p);  // the logits of the shard's tokens, then those of the row's own it sees
+            widen(Qp + ((b * N + n) * NQ + g * each + row / N) * HD, false, HD, q);
+            for (int x = 0; x < L; x++) {
+                const int s = x < before ? x : start[n] + (x - before);
+                float d = 0;
+                widen(Ko + ((b * N + s) * NG + g) * HD, false, HD, k);
+#pragma omp simd reduction(+ : d)
+                for (int c = 0; c < HD; c++) d += q[c] * scaling * k[c];
+                lg[x] = rbf(d);
+            }
+#pragma omp simd reduction(max : m)
+            for (int i = 0; i < T + L; i++) m = std::max(m, p[i]);
+#pragma omp simd reduction(+ : sum)
+            for (int i = 0; i < T + L; i++) sum += p[i] = expf(p[i] - m);
+            const float inv = 1.f / sum;
+#pragma omp simd
+            for (int i = 0; i < T + L; i++) p[i] = rbf(p[i] * inv);
+            if (vs)
+#pragma omp simd
+                for (int i = 0; i < T; i++) p[i] *= rbf(vs[i]);
+            narrow(p, !vs, T, lb);
+            memcpy(to, lg, L * 4);
+        }
 }
 
 static void swiglu_k(dim3, const bf16 *gu, bf16 *act, size_t n, bool H) {
