@@ -177,9 +177,9 @@ a few minutes, in an environment made with --group fit) makes the book;
 start the reader again after it.
 No state is removed here: EPISTEME_HOME=... python prune.py removes those
 no shard of the store names any more (names.py says the names).
-MALLOC_MMAP_THRESHOLD_=1048576 returns freed host states to the OS, and
-GLIBC_TUNABLES=glibc.malloc.hugetlb=1 backs them with huge pages, which
-makes a copy off the GPU ~30% faster.
+A packed state's host memory is a mapping of its own (f2pass.memory), so no
+setting of the allocator is asked for. GLIBC_TUNABLES=glibc.malloc.hugetlb=1
+in particular, which an earlier layout gained by, now gains nothing.
 
 Under a cgroup memory.high (a systemd unit's MemoryHigh=) the RAM tier is
 cut to that limit less HEADROOM_GB: a process over memory.high is throttled
@@ -524,7 +524,9 @@ class States:
         it was not made yet. Whoever reads the state reads both: a null read
         by the passes' thread while this one reads the next state had the
         two seek against each other, a third of a hard disk's time"""
-        blob = open(self.path(k), "rb").read()
+        with open(self.path(k), "rb", buffering=0) as f:
+            room = f2pass.memory(os.fstat(f.fileno()).st_size)
+            blob = room[:f.readinto(room)]
         model.null(blob)  # a file that is no state is found out here
         return blob, self.try_null(k)
 
@@ -649,11 +651,10 @@ class States:
                 return st
             self.spare(k, (blob, null), len(blob))
         else:
-            fresh = roomy(lambda: model.prefill(shard))
-            there = roomy(lambda: model.unpack(fresh))
+            blob = roomy(lambda: model.prefill(shard))
+            there = roomy(lambda: model.unpack(blob))
             na = roomy(lambda: model.scores(there, "N/A"))
-            model.null(fresh, na)
-            blob = bytes(fresh)
+            model.null(blob, na)
             null = self.try_null(k)
             if null is None and WORDNULLS > 0:
                 PENDING_WN.append((k, there, na))

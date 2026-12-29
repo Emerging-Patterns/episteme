@@ -6,9 +6,9 @@ file, the book states are coded by, and the unpacked states themselves. A
 packed state is one run of bytes (Head says its layout; f2pass.h, the
 whole of it): a file's, the host's, the same. Its calls take plain ints,
 bytes and ctypes arrays, so this module needs no tensor library."""
-import array, ctypes, os
+import array, ctypes, mmap, os
 
-ABI = 10  # what f2pass.h calls F2_ABI: the calls' meaning and a packed state's layout
+ABI = 11  # what f2pass.h calls F2_ABI: the calls' meaning and a packed state's layout
 
 
 class Head(ctypes.Structure):
@@ -104,6 +104,16 @@ def fuse(bm, att, of, weight, neighbour, shard):
     return order
 
 
+def memory(n):
+    """n bytes of host memory for a packed state, zero until written: a
+    mapping of its own, given back to the system when nobody holds it, its
+    pages taken as they are written. Not from malloc, whose settings are the
+    process's: with one that backs large blocks with huge pages
+    (glibc.malloc.hugetlb) a state waited for the kernel to put free memory
+    together, several times as long as the reading of its file took"""
+    return memoryview(mmap.mmap(-1, n, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS))
+
+
 class NoRoom(RuntimeError):
     """the device has no room for a call, though the library gave back what
     no call had in hand (-2 of f2pass.h): the caller may drop states it
@@ -134,22 +144,21 @@ class Pass:
         return not LIB.f2_book(self.ctx, coefficients, mean, fwd, inv, widths, step, exact, rank, resid)
 
     def read(self, ids, spans, tail):
-        """a shard read for the first time: its packed state (a bytearray),
-        with room for a score a paragraph (zeros)"""
+        """a shard read for the first time: its packed state (memory), with
+        room for a score a paragraph (zeros)"""
         h = Head(MAGIC, 1 if LIB.f2_book_bytes(self.ctx) else 0, len(ids), len(spans), len(ids) // 8 + 8, LIB.f2_book_bytes(self.ctx), 64, 3,
                  len(tail), len(spans), 9 * 2048 * 200)
         room = packed_bytes(h)  # at the most tokens a state keeps exact, a rank no book has, the convolution's inputs kept, a rest's longest code
-        blob = bytearray(room)
+        blob = memory(room)
         n = LIB.f2_read(self.ctx, len(ids), ints(ids), len(spans), ints([x for s in spans for x in s]), tail, len(tail), len(spans),
                         (ctypes.c_char * room).from_buffer(blob), room)
         if n < 0:
             raise failed(n, "the f2pass prefill failed")
-        del blob[n:]
-        return blob
+        return blob[:n]
 
     def stage(self, blob):
-        """a packed state sent to the device beside whatever it is doing; a ticket for take"""
-        t = LIB.f2_stage(self.ctx, (ctypes.c_char * len(blob)).from_buffer(blob) if isinstance(blob, bytearray) else blob, len(blob))
+        """a packed state (memory) sent to the device beside whatever it is doing; a ticket for take"""
+        t = LIB.f2_stage(self.ctx, (ctypes.c_char * len(blob)).from_buffer(blob), len(blob))
         if t < 0:
             raise failed(t, "f2pass could not send a state to the device")
         return t
