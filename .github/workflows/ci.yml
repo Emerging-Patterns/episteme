@@ -8,4 +8,4 @@ on:
 
 jobs:
   check:
-    uses: Emerging-Patterns/actions/.github/workflows/nix-flake-check.yml@4ea982dc3e7839b05bc0bd65a3e4a2868d44e1a1
+    uses: Emerging-Patterns/actions/.github/workflows/nix-flake-check.yml@5886e025a23020c621d163fde564afb98f56f672
