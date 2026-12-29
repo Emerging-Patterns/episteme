@@ -286,19 +286,21 @@ __global__ void state_k(const bf16 *const *rec, const int8_t *const *left, const
         for (int q = 0; q < 4; q++) S[i + q] = __float2half(bf2f(p[q]));
         return;
     }
-    // a row's four entries from the low-rank product and the rest, rounded to bf16 as a kept matrix was
+    // a row's four entries from the low-rank product and the rest, rounded to bf16 as a kept matrix was;
+    // they lie side by side in each of the right vectors, and are loaded together
     const int h = e / (LD * LD), r = e / LD % LD, j0 = e % LD;
-    const int8_t *a = left[b] + ((size_t)h * LD + r) * rank;
+    const int8_t *a = left[b] + ((size_t)h * LD + r) * rank, *c = right[b] + (size_t)h * rank * LD + j0;
     const float *fs = (const float *)(right[b] + (size_t)LH * rank * LD) + h * rank;  // each pair's scale, after the vectors
     const float sc = __half2float(scale[b][h * LD + r]);
-    for (int q = 0; q < 4; q++) {
-        const int j = j0 + q;
-        const int8_t *c = right[b] + (size_t)h * rank * LD + j;
-        float x = 0;
-        for (int k = 0; k < rank; k++) x += (float)(a[k] * c[k * LD]) * fs[k];
-        const int nib = (rest[b][((size_t)h * LD + r) * (LD / 2) + (j >> 1)] >> ((j & 1) * 4)) & 15;
-        S[i + q] = __float2half(bf2f(f2bf(x + (float)(nib - 7) * sc)));
+    float x[4] = {0, 0, 0, 0};
+    for (int k = 0; k < rank; k++) {
+        const uint32_t v = *(const uint32_t *)(c + k * LD);
+        const int ak = a[k];
+        const float f = fs[k];
+        for (int q = 0; q < 4; q++) x[q] += (float)(ak * (int8_t)(v >> (q * 8))) * f;
     }
+    const int nibs = *(const uint16_t *)(rest[b] + ((size_t)h * LD + r) * (LD / 2) + (j0 >> 1));
+    for (int q = 0; q < 4; q++) S[i + q] = __float2half(bf2f(f2bf(x[q] + (float)((nibs >> (q * 4) & 15) - 7) * sc)));
 }
 
 /* the two triangles the rule needs, made of G where it lies: a token's
@@ -456,14 +458,19 @@ __global__ void alone_k(const bf16 *Qp, const bf16 *Ko, const bf16 *lin, int LW,
 /* the int8 keys or values of every shard and head as bf16, the numbers as
    they are, laid one (shard, head) after another: a row of blocks a (shard,
    head), which says where its numbers lie (src, step), how many tokens it
-   has (T) and where its rows go (off, in tokens) */
+   has (T) and where its rows go (off, in tokens). Four numbers are loaded
+   and stored at once: the card's memory is what this waits for. A number of
+   eight bits is exact in bf16, so its bits are the upper half of its
+   float's */
+static __device__ __forceinline__ uint32_t bf2of(uint32_t v) {  // the two lowest bytes of v, as two bf16
+    return __float_as_uint((float)(int8_t)v) >> 16 | (__float_as_uint((float)(int8_t)(v >> 8)) & 0xffff0000u);
+}
 __global__ void cast_k(const int8_t *const *src, const long *step, const int *T, const int *off, bf16 *out) {
     int sg = blockIdx.y;
     size_t i = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) * 4;
     if (i >= (size_t)T[sg] * HD) return;
-    const int8_t *p = src[sg] + (i / HD) * step[sg] + i % HD;
-    bf16 *o = out + (size_t)off[sg] * HD + i;
-    for (int e = 0; e < 4; e++) o[e] = f2bf((float)p[e]);
+    const uint32_t v = *(const uint32_t *)(src[sg] + (i / HD) * step[sg] + i % HD);
+    *(uint2 *)(out + (size_t)off[sg] * HD + i) = make_uint2(bf2of(v), bf2of(v >> 16));
 }
 
 /* layer 7's softmax, a block a query row (a head of the group by a token)
