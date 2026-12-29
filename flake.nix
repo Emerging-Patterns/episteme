@@ -56,6 +56,13 @@
               EPISTEME=${episteme}/bin/episteme python3 ${self}/tests/beside.py
               echo ok > $out
             '';
+            # what prune.py and the reader remember of the store's files: no
+            # changed shard is taken for the one before it
+            kept = nixpkgs.legacyPackages.${system}.runCommand "kept"
+              { nativeBuildInputs = with nixpkgs.legacyPackages.${system}; [ python3 ]; } ''
+              python3 ${self}/tests/kept.py
+              echo ok > $out
+            '';
           };
 
           devShells.default = ez.mkShell {
