@@ -18,6 +18,20 @@ def shard_dir():
     return "%s/shards/%d" % (HOME, cfg["shard_tokens"] * cfg["chars_per_token"] // 100)
 
 
+def source_dir(source):
+    """the name of a source's directory (src/shard.bend Shard.dir): the source with % / and . escaped"""
+    return source.replace("%", "%25").replace("/", "%2F").replace(".", "%2E")
+
+
+def sources():
+    """each source of the store with its directory, by the directories' names alone"""
+    out = {}
+    for d in glob.glob(glob.escape(shard_dir()) + "/*/"):
+        name = os.path.basename(d.rstrip("/"))
+        out[name.replace("%2E", ".").replace("%2F", "/").replace("%25", "%")] = d
+    return out
+
+
 def render(d, path):
     """a shard as {"path", "text", "spans", "authors"}: the text Shard.render
     writes, for each paragraph p<i+1> its (start, end) in the text and its own
@@ -47,7 +61,10 @@ KEPT = int(os.environ.get("SHARDS_MAX", "2048"))
 
 
 class Store:
-    """the shards of each source, found by the source each directory holds.
+    """the shards of each source, in the directory its name says. A source
+    is never looked for: a start that read one file of every directory to
+    learn whose it is made the first question after it wait for a seek or
+    two a source, minutes on a hard disk whatever the question's size.
     The KEPT shards read last are kept as read while their files stay as
     they were (size and time of change): a source is asked about again and
     again, and reading its files each time was a quarter of a second of a
@@ -55,26 +72,19 @@ class Store:
     given what it works out of it, and changes nothing that is there"""
 
     def __init__(self):
-        self.dirs = None
+        self.root = None  # shard_dir() as last read: read again for a shard it lacks, the settings may have changed
         self.kept = collections.OrderedDict()  # path -> ((size, time of change), the shard as read)
-
-    def index(self):
-        self.dirs = {}
-        for d in glob.glob(shard_dir() + "/*/"):
-            files = sorted(glob.glob(d + "*.json"))
-            if files:
-                first = json.load(open(files[0]))
-                first = first.get("shard", first)
-                if first.get("items"):
-                    self.dirs[first["items"][0]["rec"]["source"]] = d
 
     def shard(self, source, n):
         """the source's shard numbered n (its frozen <n>.json, else its open tail)"""
-        if self.dirs is None or source not in self.dirs:
-            self.index()
-        d = self.dirs.get(source)
-        if d is None:
-            return None
+        got = self.held(source, n) if self.root else None
+        if got is None:
+            self.root = shard_dir()
+            got = self.held(source, n)
+        return got
+
+    def held(self, source, n):
+        d = "%s/%s/" % (self.root, source_dir(source))
         for name in ("%08d.json" % n, "tail.json"):
             try:
                 st = os.stat(d + name)

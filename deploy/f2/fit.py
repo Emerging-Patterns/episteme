@@ -49,12 +49,11 @@ def draw():
     from each corpus (the name up to its last "/"), at most PER of a corpus,
     so that neither a kind of many corpora nor a corpus of many shards
     crowds out the rest"""
-    st = store.Store()
-    st.index()
+    dirs = store.sources()
     kinds = collections.defaultdict(lambda: collections.defaultdict(list))
-    for src in sorted(st.dirs):
+    for src in sorted(dirs):
         if not src.startswith(SKIP or ("\0",)):
-            kinds[src.split(":", 1)[0]][src.rsplit("/", 1)[0]].extend(sorted(glob.glob(st.dirs[src] + "0*.json")))
+            kinds[src.split(":", 1)[0]][src.rsplit("/", 1)[0]].extend(sorted(glob.glob(dirs[src] + "0*.json")))
     turns = []
     for kind in sorted(kinds):
         corpora = sorted(kinds[kind])
