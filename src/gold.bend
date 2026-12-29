@@ -32,8 +32,8 @@ import 0x856d414a32087762da315b6efc605eaa/yaml.bend as Y
 import 0x856d414a32087762da315b6efc605eaa/value.bend as V
 import 0x856d414a32087762da315b6efc605eaa/token.bend as T
 import 0x1dd647736fb09289bc1eed9825ef1113/sqlite.bend as Sql
-import ezjson@1.5.0.0/main.bend as Json
-import ezjson@1.5.0.0/src/value.bend as Value
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
 
 # a canon question: its id, its text, its answer and its gold chunk ids
 type Q is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)

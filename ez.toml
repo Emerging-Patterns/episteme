@@ -6,16 +6,16 @@ entry = "main.bend"
 hub = "bend-kit-sqlite@0.1.0.1"
 [deps.yaml-for-bend]
 hub = "yaml-for-bend@0.1.1.0"
-[deps.ezjson]
-hub = "ezjson@1.5.0.0"
 [deps.shake]
 hub = "shake@0.10.0.0"
-[deps.ezmcp]
-hub = "ezmcp@0.8.0.0"
-[deps.ezhttp]
-hub = "ezhttp@0.32.0.0"
 [deps.ezsys]
 hub = "ezsys@0.4.0.0"
+[deps.ezjson]
+hub = "ezjson@1.6.0.0"
+[deps.ezhttp]
+hub = "ezhttp@0.35.0.0"
+[deps.ezmcp]
+hub = "ezmcp@0.13.0.0"
 [tools]
 [tools.bolt]
 hub = "bolt@1.90.0.0"

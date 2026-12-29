@@ -7,8 +7,8 @@
 import Base
 import ./shard.bend as S
 import ./excerpt.bend as E
-import ezjson@1.5.0.0/main.bend as Json
-import ezjson@1.5.0.0/src/value.bend as Value
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
 
 # a shard's size: its code points, its paragraphs, the latest ts among its
 # records ("" when it holds none), and how many records start in it (its

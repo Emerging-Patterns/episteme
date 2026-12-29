@@ -10,8 +10,8 @@
 # ones, in order (`Cli.strs`).
 import Base
 import ../src/cli.bend as Cl
-import ezjson@1.5.0.0/main.bend as Json
-import ezjson@1.5.0.0/src/value.bend as Value
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
 import shake@0.10.0.0/main.bend as Shake
 
 # the id a show bound

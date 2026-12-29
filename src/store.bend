@@ -101,8 +101,8 @@ import ./filter.bend as F
 import ./packed.bend as K
 import ./utf8.bend as U
 import ezsys@0.4.0.0/main.bend as Sys
-import ezjson@1.5.0.0/main.bend as Json
-import ezjson@1.5.0.0/src/value.bend as Value
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
 
 # a reader instance: its URL and its slot count
 type Slot is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)

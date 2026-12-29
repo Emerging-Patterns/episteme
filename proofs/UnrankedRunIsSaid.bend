@@ -2,8 +2,8 @@
 import Base
 import ../src/excerpt.bend as E
 import ../src/read.bend as Rd
-import ezjson@1.5.0.0/main.bend as Json
-import ezjson@1.5.0.0/src/value.bend as Value
+import ezjson@1.6.0.0/main.bend as Json
+import ezjson@1.6.0.0/src/value.bend as Value
 import ../laws/UnrankedRunIsSaid.bend as Laws
 
 # a note that is there, cut, else "", is the specification's
