@@ -616,18 +616,25 @@ __global__ void ptri_k(float *U, float *I, const float *beta, const float *cum, 
    a (head, chunk), a thread a column: what each token would write were the
    state empty (from its value times beta, written where the value was), and
    its key as the state at the chunk's start is read by it (kc, from its key
-   times beta, decayed from the chunk's start) */
+   times beta, decayed from the chunk's start). Every step is written out,
+   so that a column's numbers stay in registers: in arrays, which lie in
+   memory, the solve took eleven times as long. The
+   products are fused by name: left to the compiler, which of the first two
+   it fuses is its choice, and the last bits of a state with it */
 __global__ void psolve_k(const float *U, const float *k, float *v, const float *beta, const float *cum, float *kc) {
     size_t hc = blockIdx.x;
     int j = threadIdx.x;
     const float *u = U + hc * CH * CH;
     float a[CH], b[CH];
+#pragma unroll
     for (int t = 0; t < CH; t++) {
         size_t at = (hc * CH + t) * LD + j;
         float be = beta[hc * CH + t], x = v[at] * be, y = k[at] * be * expf(cum[hc * CH + t]);
+#pragma unroll
         for (int s = 0; s < t; s++) {
-            x -= u[t * CH + s] * a[s];
-            y -= u[t * CH + s] * b[s];
+            const float w = u[t * CH + s];
+            x = fmaf(-w, a[s], x);
+            y = fmaf(-w, b[s], y);
         }
         v[at] = a[t] = x;
         kc[at] = b[t] = y;
