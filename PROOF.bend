@@ -8,6 +8,7 @@ import ./proofs/BareDotIsNoSource.bend as PBareDotIsNoSource
 import ./proofs/BestRankedArePrinted.bend as PBestRankedArePrinted
 import ./proofs/BlankLinesSeparateParagraphs.bend as PBlankLinesSeparateParagraphs
 import ./proofs/BookPacksIntoShards.bend as PBookPacksIntoShards
+import ./proofs/CallAnswersAsItsProcess.bend as PCallAnswersAsItsProcess
 import ./proofs/ChangedRecordKeepsItsPlace.bend as PChangedRecordKeepsItsPlace
 import ./proofs/ChatSourceDirName.bend as PChatSourceDirName
 import ./proofs/CliNamesItsCommands.bend as PCliNamesItsCommands
@@ -83,6 +84,8 @@ import ./proofs/ResolveCountsUnknownLabels.bend as PResolveCountsUnknownLabels
 import ./proofs/ResolveKeepsNamedParagraphs.bend as PResolveKeepsNamedParagraphs
 import ./proofs/SchemaAdmitsShardLabels.bend as PSchemaAdmitsShardLabels
 import ./proofs/ScoreHitsCountsOverlaps.bend as PScoreHitsCountsOverlaps
+import ./proofs/ServeCallIsNoCommand.bend as PServeCallIsNoCommand
+import ./proofs/ServeRunsOneProgram.bend as PServeRunsOneProgram
 import ./proofs/ShardHoldsOneSource.bend as PShardHoldsOneSource
 import ./proofs/ShardJsonRefusesBadRange.bend as PShardJsonRefusesBadRange
 import ./proofs/ShardJsonRefusesEmptyRecord.bend as PShardJsonRefusesEmptyRecord

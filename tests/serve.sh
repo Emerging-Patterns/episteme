@@ -5,7 +5,9 @@
 # or a question, with an argument that does not read and with a malformed
 # since, a filter given as a string and
 # as an array read alike, and a pool with no healthy instance answered as a
-# tool error while the server keeps serving; then, with a reader that ranks
+# tool error while the server keeps serving; the process of a call killed,
+# held up, or stopped by a store it cannot read, and no other call the worse
+# for it; then, with a reader that ranks
 # the run (tests/fixtures/ranker.py), the best ranked printed and all of it
 # kept in run files, by `ask` and by the tool, a paragraph that holds the
 # question passed over, a reader that tells the run's reads in its answer
@@ -36,22 +38,31 @@ printf '{"shard_tokens": 100, "chars_per_token": 8000, "pool": [["http://127.0.0
   > "$EPISTEME_HOME/config.json"
 "$bin" ingest records "$here/fixtures/records/tiny-book.jsonl" > /dev/null
 
-# two commits, one with a patch of 5 MB, shown by a git that is none
+# commits shown by a git that is none: one with a patch of 5 MB, one at which
+# the process that asks for it is killed, and one that waits for a file
 mkdir "$work/bin"
 cat > "$work/bin/git" <<'EOF'
 #!/bin/sh
 echo " a.txt | 1 +"
-case "$*" in *"--patch --end-of-options big") head -c 5000000 /dev/zero | tr '\0' x ;; *--patch*) echo "+one line" ;; esac
+case "$*" in
+  *"--patch --end-of-options big") head -c 5000000 /dev/zero | tr '\0' x ;;
+  *"--end-of-options killed") kill -9 "$PPID" ;;
+  *"--end-of-options held") echo held > "$HELD.now"; while [ ! -e "$HELD" ]; do sleep 0.1; done; echo "+let go" ;;
+  *--patch*) echo "+one line" ;;
+esac
 EOF
 chmod +x "$work/bin/git"
-export PATH="$work/bin:$PATH"
-for at in big small; do
+export PATH="$work/bin:$PATH" HELD="$work/held"
+for at in big small killed held; do
   printf '{"id":"git:repo@%s","ts":"2026-01-01T00:00:00.000Z","source":"git:repo","text":"a commit","ptr":"git:/a/repo@%s"}\n' "$at" "$at"
 done > "$work/commits.jsonl"
 "$bin" ingest records "$work/commits.jsonl" > /dev/null
 
+# started by its name alone, as a shell finds it in PATH; one put there later
+# is not what a call runs
 port=${SERVE_PORT:-18131}
-"$bin" serve --port "$port" 2> "$work/serve.err" &
+ln -s "$bin" "$work/bin/episteme"
+episteme serve --port "$port" 2> "$work/serve.err" &
 pid=$!
 
 # one JSON-RPC call; prints the reply's result (or error) as JSON
@@ -100,6 +111,53 @@ case "$out" in *" a.txt | 1 +"*"the patch is over 4 MiB, so only its files are l
   *) fail "show of a commit with a large patch: $(printf %s "$out" | cut -c1-300)" ;; esac
 out=$(call show '{"id": "nope"}')
 [ "$out" = "True	no record nope" ] || fail "show nope: $out"
+out=$(rpc tools/call '{"name": "show", "arguments": {}}')
+case "$out" in *'"code": -32602'*"show needs an id"*) ;; *) fail "show without an id: $out" ;; esac
+
+# a call whose process is killed is refused, and the server says so too; one
+# that is held up holds up no other
+out=$(call show '{"id": "git:repo@killed"}')
+case "$out" in "True	the process of this call was ended by signal 9 before it answered"*) ;; *) fail "a call whose process was killed: $out" ;; esac
+grep -q '^episteme: the process of this call was ended by signal 9' "$work/serve.err" || fail "the server does not say that a call was lost: $(cat "$work/serve.err")"
+call show '{"id": "git:repo@held"}' > "$work/held.txt" &
+held=$!
+for _ in $(seq 100); do [ -e "$HELD.now" ] && break; sleep 0.1; done
+[ -e "$HELD.now" ] || fail "the held call did not start"
+out=$(call show '{"id": "git:repo@small"}')
+case "$out" in "False	"*"+one line"*) ;; *) fail "a call beside a held one: $out" ;; esac
+
+# settings that do not read, or a file of the store that is there and can't
+# be read, end the call that meets them, with what the command says: not the
+# server, and not the call that is held up meanwhile
+lost() {
+  "$bin" "$@" > /dev/null 2> "$work/err.txt" && fail "$* was answered: $(cat "$work/out.txt")"
+  want="True	the process of this call ended with status 1 before it answered: $(cat "$work/err.txt")"
+}
+cp "$EPISTEME_HOME/config.json" "$work/config.json"
+echo '{' > "$EPISTEME_HOME/config.json"
+lost sources
+out=$(call sources '{}')
+[ "$out" = "$want" ] || fail "a call with settings that do not read: $out"
+cp "$work/config.json" "$EPISTEME_HOME/config.json"
+chmod 000 "$EPISTEME_HOME"/shards/*/covered.json
+lost sources
+grep -q "Permission denied: '.*/covered.json'" "$work/err.txt" || fail "sources with a file that can't be read: $(cat "$work/err.txt")"
+out=$(call sources '{}')
+[ "$out" = "$want" ] || fail "a call with a file that can't be read: $out"
+out=$(call ask '{"question": "what", "filter": "book:tiny/"}')
+[ "$out" = "$want" ] || fail "an ask with a file that can't be read: $out"
+chmod 644 "$EPISTEME_HOME"/shards/*/covered.json
+out=$(call sources '{}')
+case "$out" in "False	source records"*) ;; *) fail "sources once the file can be read: $out" ;; esac
+[ -s "$work/held.txt" ] && fail "the held call was not held: $(cat "$work/held.txt")"
+touch "$HELD"
+wait "$held" || fail "the held call failed"
+grep -q '^+let go$' "$work/held.txt" || fail "the held call's answer: $(cat "$work/held.txt")"
+
+# the word a call's process is started with is not for people
+rc=0; "$bin" serve-call ask < /dev/null > "$work/out.txt" 2> "$work/err.txt" || rc=$?
+[ "$rc" = 2 ] && grep -q 'not for people' "$work/err.txt" || fail "serve-call by hand: exit $rc: $(cat "$work/err.txt")"
+"$bin" --help | grep -q serve-call && fail "the help names serve-call"
 
 out=$(call ask '{"question": "what"}')
 case "$out" in "True	a filter is required"*) ;; *) fail "ask without a filter: $out" ;; esac
@@ -126,6 +184,7 @@ case "$out" in "True	--since takes"*) ;; *) fail "ask with a bad since: $out" ;;
 want="True	no reader instance is healthy"
 out=$(call ask '{"question": "what", "filter": "book:tiny/"}')
 [ "$out" = "$want" ] || fail "ask with no reader: $out"
+grep -q '^skipping http://127.0.0.1:1: ' "$work/serve.err" || fail "what a call says beside its answer is not on the server's stderr: $(cat "$work/serve.err")"
 out=$(call ask '{"question": "what", "filter": ["book:tiny/"]}')
 [ "$out" = "$want" ] || fail "ask with an array filter: $out"
 out=$(call sources '{}')
