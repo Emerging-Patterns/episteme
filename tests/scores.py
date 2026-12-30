@@ -15,7 +15,7 @@ for name in ("F2_TAIL", "F2_WORDNULLS", "F2_SCORES", "SCORES"):
     os.environ.pop(name, None)
 sys.path.insert(0, HERE + "/../deploy/f2")
 sys.modules["model"] = types.SimpleNamespace(TOKENS=1024, VERSION="v", by=lambda: "none")
-sys.modules["f2pass"] = sys.modules["bm25"] = types.SimpleNamespace()
+sys.modules["f2pass"] = sys.modules["bm25"] = types.SimpleNamespace(DEVICE="cuda")
 import f2serve, store
 
 PATH = WORK.name + "/f2/scores.f2"

@@ -40,7 +40,7 @@ nix build
 
 ## Usage
 
-Configure a local reader in `$EPISTEME_HOME/config.json` (default `~/.local/share/episteme`), ingest JSONL records, and ask questions or serve over MCP:
+Configure a local reader (on a CUDA GPU, or on the processor alone) in `$EPISTEME_HOME/config.json` (default `~/.local/share/episteme`), ingest JSONL records, and ask questions or serve over MCP:
 
 ```bash
 episteme ingest records records.jsonl

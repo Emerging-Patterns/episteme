@@ -81,6 +81,45 @@ states stay in memory only where there is room, and a question that comes
 meanwhile waits for one shard at most. With WAIT_S 0 a question waits for
 every shard.
 
+Without a card the processor runs the model (F2_DEVICE), on THREADS threads:
+the same library's source, built for it, over the same kept states, and the
+scores differ from a card's by a thousandth of their deviation at the median.
+It scores two to twelve kept shards a second where a card is held
+up by the disk alone, so ENOUGH is 16 there: over 292 judged questions the
+likeliest 16 already held 261 of the 265 that a whole reading has among the
+first ten paragraphs, where the words alone held 208. WAIT_S is 10 there (in
+which some 90 shards were read for those questions, and 263 held), and
+a pass that is not through by then is left as it stands: on a busy machine
+one now and then took ten times as long as the others. A shard with no state
+takes it half a minute: a question never waits for one (WAIT_S 0 apart), has
+it by its words, says so, and leaves it to catch_up, whose work is there done
+at a low priority and dropped, to be made again, as soon as a question comes.
+But beside paragraphs with a score those that have words alone hardly show,
+and what nobody has read yet is what was written last. So the question has one
+small shard made for it (Run.make): the paragraphs of the unread shards
+likeliest by their words, with their neighbours, MADE tokens of them, twice
+that when nothing else has been read. It is read first, while the disk brings
+the kept states that come after it, and has six seconds of the ten at most:
+the likeliest 16 of those fit into the rest. Its state and its scores are
+dropped with the question, and the shards' own take their place once catch_up
+has read them.
+No state is kept in memory (CACHE_GB and RAM_GB 0): the system's cache has the
+files, and unpacking one takes longer than reading it. The process has 2.2 GB
+at its start, 3.3 after many questions and 4.9 after one over 8,500 shards
+(0.7 of it the model's file, which the system can take back): what malloc has
+free is handed back every few seconds (trim).
+
+It can stand in for a reader on a card, over the same store and states, for
+when that one is stopped or its card is lent: F2_FIRST is the other's URL,
+and config.json's pool names both. While the other answers its /health this
+one refuses what it is asked with 503, so that episteme passes it over, and
+does nothing between questions either. The scores the other has kept it
+reads and uses, also those of another version of this code as long as they
+mean the same (given), so a question asked again and again is answered at
+once by either. Its own go to a file beside them, F2_SCORES with .cpu after
+it, which the other never reads. The states it makes are those the other
+would make, but for the last digits, and are kept under the same names.
+
 The ranking fuses two scores of each paragraph: BM25 (k1 1.2, b 0.75,
 lowercase words, light suffix stemming), and the attention score minus the
 same score for the question "N/A", over sqrt(paragraph characters). Each is
@@ -193,7 +232,7 @@ pass takes.
 
 What a question needs of its shards that does not depend on the question is
 kept from one question to the next: the shards as read from the store
-(SHARDS_MAX of them, each while its file stays as it was), each with what
+(SHARDS_MAX of them, or all of a bigger run's, each while its file stays as it was), each with what
 BM25 counts of it (bm25.py), and the paragraphs of the LOTS sets of shards
 asked about last.
 
@@ -208,12 +247,14 @@ CUDA 12 toolkit's bin first on PATH,
 makes the venv (the tokenizer's library and little else) and builds into it
 f2pass, which runs the model and holds, packs and unpacks the states, in
 C++ and CUDA (native/, meson.build); run it again after a change under
-native/. There is no PyTorch in it: fit.py alone uses it (--group fit). The
+native/. Without that toolkit the library for the processor alone is built
+(x86-64 with AVX2, by the C++ compiler). There is no PyTorch in it: fit.py alone uses it (--group fit). The
 weights:
   uvx --from huggingface_hub hf download Qwen/Qwen3.5-0.8B --local-dir $EPISTEME_HOME/f2/qwen08
 (of which the reader reads the safetensors file and tokenizer.json).
 Run: EPISTEME_HOME=... <venv>/bin/python f2serve.py, then point config.json's
-pool at http://127.0.0.1:<PORT>. One CUDA GPU with about 10 GB at the defaults.
+pool at http://127.0.0.1:<PORT>. One CUDA GPU with about 10 GB at the
+defaults, or none: 6 GB of memory and six threads or more.
 Once the store has shards, EPISTEME_HOME=... python fit.py (reader stopped,
 a few minutes, in an environment made with --group fit) makes the book;
 start the reader again after it.
@@ -228,11 +269,17 @@ cut to that limit less HEADROOM_GB: a process over memory.high is throttled
 until it barely answers, and it also evicts whenever the process's resident
 memory is within MARGIN_GB of the limit, since what the process holds beyond
 the tier varies.
+Without a card a shard's first reading takes the process's own memory, 60 kB a
+token (takes), and nobody waits for it. So under a memory.high or a memory.max
+it is looked at before each one whether it fits (first_reading). If not, the
+texts and counts that can be made again are given up (let_go), and if it
+still does not, the shard stands by its words: whoever asks is told, the log
+has a line, and it is tried again when there is room for it (unfit).
 
-env: EPISTEME_HOME, PORT (18112), WARM (1), BUDGET (32000), SHARD_BUDGET (120),
-CACHE_GB (7), GIVE_GB (1), RETRY_S (600), WAIT_S (45), ENOUGH (96), RAM_GB (24), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
+env: EPISTEME_HOME, PORT (18112), F2_DEVICE (cuda, or cpu with no card), THREADS (without a card: a quarter of those there are),
+WARM (1), BUDGET (32000), SHARD_BUDGET (120), CACHE_GB (7; without a card 0), GIVE_GB (1), RETRY_S (600), WAIT_S (45; without a card 10), ENOUGH (96; without a card 16), RAM_GB (24; without a card 0), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8; without a card 4), PASS (768), MADE (2200; without a card alone, 0 makes none), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
 F2_STATES ($EPISTEME_HOME/f2/states), F2_SCORES ($EPISTEME_HOME/f2/scores.f2), F2_BOOK ($EPISTEME_HOME/f2/book.f2),
-F2_TAIL (none).
+F2_TAIL (none), F2_FIRST (none).
 
 With F2_TAIL, a safetensors file of attention projections under the model's
 own names, a question's tail pass uses those projections in place of the
@@ -242,7 +289,7 @@ file, and it may be given, changed or taken away over a store as it stands;
 a shard's word null and a kept score are tail passes' numbers and are made
 again under it (their names and what made them take the file's bytes).
 """
-import array, collections, copy, ctypes, difflib, hashlib, itertools, json, math, os, random, re, signal, struct, sys, threading, time, traceback
+import array, collections, copy, ctypes, difflib, hashlib, http.client, itertools, json, math, os, random, re, signal, struct, sys, threading, time, traceback, types, urllib.request
 from multiprocessing.pool import ThreadPool
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -258,11 +305,12 @@ import names
 import model
 import bm25
 
+CARD = f2pass.DEVICE == "cuda"  # whether a card runs the model, or this machine's processor
 PORT = int(os.environ.get("PORT", "18112"))
 BUDGET = float(os.environ.get("BUDGET", "32000"))
 SHARD_BUDGET = float(os.environ.get("SHARD_BUDGET", "120"))
-CACHE_BYTES = float(os.environ.get("CACHE_GB", "7")) * 1e9
-RAM_BYTES = float(os.environ.get("RAM_GB", "24")) * 1e9
+CACHE_BYTES = float(os.environ.get("CACHE_GB", "7" if CARD else "0")) * 1e9
+RAM_BYTES = float(os.environ.get("RAM_GB", "24" if CARD else "0")) * 1e9
 HEADROOM = float(os.environ.get("HEADROOM_GB", "8")) * 1e9
 MARGIN = float(os.environ.get("MARGIN_GB", "2")) * 1e9
 HIGH = None  # this process's memory.high in bytes, set at startup
@@ -276,29 +324,35 @@ NULL = float(os.environ.get("NULL", "1.6"))
 NULL_SCALE = float(os.environ.get("NULL_SCALE", "1.0"))
 GIVE_BYTES = float(os.environ.get("GIVE_GB", "1")) * 1e9
 RETRY = float(os.environ.get("RETRY_S", "600"))
-WAIT = float(os.environ.get("WAIT_S", "45"))
+WAIT = float(os.environ.get("WAIT_S", "45" if CARD else "10"))
 SOON = 10  # seconds a run goes on for once it has read ENOUGH of the shards that were not in memory
-ENOUGH = int(os.environ.get("ENOUGH", "96"))
-BATCH = int(os.environ.get("BATCH", "8"))
+ENOUGH = int(os.environ.get("ENOUGH", "96" if CARD else "16"))
+BATCH = int(os.environ.get("BATCH", "8" if CARD else "4"))
 PASS = min(int(os.environ.get("PASS", "768")), model.TOKENS)
+MADE = 0 if CARD else float(os.environ.get("MADE", "2200"))  # tokens of the shard made for a question of what nobody has read (Run.make)
+SHARE = 0.6  # of a question's time that it may take when kept states are to be read too: on a busy machine it would take it all
 LOTS_MAX = int(os.environ.get("LOTS", "4"))
 SCORES_MAX = int(os.environ.get("SCORES", "65536"))
 WEIGHT = float(os.environ.get("WEIGHT", "0.3"))
+ALONE = 1.0  # in the place of WEIGHT when a made shard's scores are all a question has
 NEIGHBOUR = float(os.environ.get("NEIGHBOUR", "0.4"))
 FLOOR = float(os.environ.get("FLOOR", "0.001"))
 SHARD = float(os.environ.get("SHARD", "0.2"))
 REPEAT = float(os.environ.get("REPEAT", "0.98"))
 REPEAT_WORDS = int(os.environ.get("REPEAT_WORDS", "6"))
 STATES_DIR, WN_DIR = names.STATES_DIR, names.WN_DIR
-SCORES_PATH = os.environ.get("F2_SCORES") or store.HOME + "/f2/scores.f2"
+CARDS_PATH = os.environ.get("F2_SCORES") or store.HOME + "/f2/scores.f2"  # where a reader on a card keeps its scores
+SCORES_PATH = CARDS_PATH if CARD else CARDS_PATH + ".cpu"
+A_PASS = 0.8e9  # the most bytes a pass takes without a card: it was 0.7 GB over the four longest shards, of 45,000 tokens, and 0.24 over four ordinary ones
+FIRST = os.environ.get("F2_FIRST", "").rstrip("/")  # the URL of the reader that this one stands in for
 WARM = int(os.environ.get("WARM", "1"))
 CHARS_PER_TOKEN = 2.55
 GPU = threading.Lock()  # the model, the state tiers, ASKING and STAGED: held for one pass at a time
 META = threading.RLock()  # LOTS, SCORES, RUNS and the store
 WANT = [0]  # runs waiting for or holding the GPU lock
-BUSY = [0]  # runs being scored
+BUSY = (ctypes.c_int * 1)()  # runs being scored
 PENDING_WN = []  # (k, state, na) waiting for a batched word-null remake under the GPU lock
-FULL = {}  # shard key -> when the device last had no room for the shard, for RETRY seconds: no run gives up the GPU's tier for it again so soon
+FULL = {}  # shard key -> when the device last had no room for the shard, for RETRY seconds: no run gives up the GPU's tier for it again so soon; without a card what its first reading takes, until there is that much (unfit)
 
 
 class Turn:
@@ -319,12 +373,24 @@ class Turn:
             time.sleep(0.002)
 
 
-def memory_high():
-    """this process's cgroup memory.high in bytes, or None when there is no
-    limit or no cgroup v2 file to read"""
+class Asked:
+    """a question at work, from before its shards' texts are read: what is done for nobody gives way to it (BUSY)"""
+
+    def __enter__(self):
+        with META:
+            BUSY[0] += 1
+
+    def __exit__(self, *exc):
+        with META:
+            BUSY[0] -= 1
+
+
+def limit(name):
+    """this process's cgroup memory.high or memory.max in bytes, or None
+    when there is no limit or no cgroup v2 file to read"""
     try:
         rel = open("/proc/self/cgroup").read().strip().rsplit("::", 1)[1]
-        text = open("/sys/fs/cgroup" + rel + "/memory.high").read().strip()
+        text = open("/sys/fs/cgroup" + rel + "/" + name).read().strip()
         return None if text == "max" else float(text)
     except (OSError, IndexError, ValueError):
         return None
@@ -343,6 +409,24 @@ def resident():
     return int(open("/proc/self/statm").read().split()[1]) * PAGE
 
 
+def to_spare():
+    """the bytes this process can still take before the lesser of its
+    cgroup's limits, all there are when it has none. What counts against it
+    is memory that no file has: the system can take back the mapped weights
+    and the cache of the states' files"""
+    limits = [x for x in map(limit, ("memory.high", "memory.max")) if x is not None]
+    _, size, shared = map(int, open("/proc/self/statm").read().split()[:3])
+    return min(limits, default=math.inf) - (size - shared) * PAGE
+
+
+def takes(shard):
+    """the bytes a shard's first reading takes at its height without a card,
+    beside what the process holds: every token's rows of a layer are held at
+    once. Measured with shards of 14,232, 20,251 and 45,002 tokens, which
+    took 1.08, 1.41 and 2.92 GB: 60 kB a token and 0.25 GB. A tenth is added"""
+    return 1.1 * (60e3 * model.count(shard["text"]) + 0.25e9)
+
+
 TRIMMED = [0.0]  # when freed memory was last handed back to the system
 
 
@@ -357,6 +441,47 @@ def trim():
         except (OSError, AttributeError):
             pass
         TRIMMED[0] = time.time()
+
+
+def let_go():
+    """what can be made again given up and handed back to the system: the
+    texts the store keeps, what is counted of them (LOTS), and the hold on
+    them of the runs that have their answer (LEFT), which are 1.4 GB after a
+    question over 8,500 shards. A run being scored keeps what it has. The
+    caller holds the GPU lock"""
+    if not STORE.kept and not LOTS and all(isinstance(run.shards, Again) for run in LEFT.values()):
+        return
+    with META:
+        STORE.kept.clear()
+        LOTS.clear()
+    for run in LEFT.values():
+        run.let_go()
+    TRIMMED[0] = 0.0
+    trim()
+
+
+def first_reading(shard):
+    """a shard read for the first time (model.prefill). Without a card that
+    takes the process's own memory, gigabytes for the longest, and nobody
+    waits for it, so it must not end the process: when the limit leaves too
+    little, what can be made again is given up first, and NoRoom is raised
+    when that is not enough"""
+    if not CARD:
+        need = takes(shard)
+        if need > to_spare():
+            let_go()
+            if need > to_spare():
+                raise f2pass.NoRoom("%.1f GB for a first reading, and the limit leaves %.1f" % (need / 1e9, to_spare() / 1e9))
+    return roomy(lambda: model.prefill(shard))
+
+
+def unfit(k, room):
+    """whether the shard k had no room lately and is not tried again yet:
+    for RETRY seconds on a card, else until its first reading fits into
+    room, or somebody has read it"""
+    if k not in FULL:
+        return False
+    return time.time() - FULL[k] < RETRY if CARD else FULL[k] > room and not STATES.kept(k)
 
 
 def tight():
@@ -566,6 +691,13 @@ class States:
         """whether k's state is in memory, the GPU's or the host's"""
         return k in self.gpu or k in self.ram
 
+    def ready(self, k):
+        """whether scoring k is all that is left to do of it. A card has a
+        state from the host's memory before it is through with the one
+        before; the processor takes longer to unpack one than to read it, so
+        there only an unpacked one is"""
+        return k in self.gpu or CARD and k in self.ram
+
     def load(self, k):
         """k's packed state and its word null from disk, the null None when
         it was not made yet. Whoever reads the state reads both: a null read
@@ -647,10 +779,7 @@ class States:
                 if len(words) < 64:
                     out[k] = na
                     continue
-                rnd = random.Random(k)
-                qs = ["What about " + " ".join(rnd.choice(words) for _ in range(8)) + "?" for _ in range(WORDNULLS)]
-                rows = roomy(lambda: model.tail([state], qs))[0]
-                wn = array.array("f", [NULL * sum(x) / len(rows) for x in zip(*rows)])
+                wn = wordnull(state, k, words)
                 self.writer.apply_async(self.save_null, (k, wn))
             out[k] = wn
             for tier in (self.gpu, self.ram):
@@ -691,12 +820,12 @@ class States:
             have = None
         new = have is None
         if new:
-            have = roomy(lambda: model.prefill(shard)), self.try_null(k, len(shard["spans"])), None, False
+            have = first_reading(shard), self.try_null(k, len(shard["spans"])), None, False
         blob, null, ticket, had = have
         if k in self.ram:
             self.ram.move_to_end(k)
         size = model.unpacked(blob)
-        passing = self.gpu_b + size > CACHE_BYTES and (run is None or not new and self.own(k, keep, among))
+        passing = size > CACHE_BYTES or self.gpu_b + size > CACHE_BYTES and (run is None or not new and self.own(k, keep, among))
         staged = [ticket]  # spent by the first try, whatever comes of it
 
         def unpacked():
@@ -749,6 +878,21 @@ def roomy(call):
             most *= 2
 
 
+def wordnull(state, seed, words):
+    """a word null (States.wordnulls): NULL times the mean score of WORDNULLS questions of eight of the words each"""
+    rnd = random.Random(seed)
+    qs = ["What about " + " ".join(rnd.choice(words) for _ in range(8)) + "?" for _ in range(WORDNULLS)]
+    rows = roomy(lambda: model.tail([state], qs))[0]
+    return array.array("f", [NULL * sum(x) / len(rows) for x in zip(*rows)])
+
+
+def net(row, null, sh):
+    """a shard's scores less their null, over the roots (f2pass.less): in single precision, step by step"""
+    if NULL_SCALE != 1.0 and null is not None:
+        null = array.array("f", (x * NULL_SCALE for x in null))
+    return f2pass.less(row, null, roots(sh))
+
+
 def scored(states, qs):
     """each state's scores for each question (model.tail), in passes of half
     as many shards while the device has no room for one of all; None for a
@@ -772,12 +916,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = hashlib.sha1(b"".join(open(os.path.join(HERE, f), "rb").read() for f in ("f2serve.py", "model.py"))).hexdigest()
 
 
+SCORED = 1  # raised when a score is made in another way (tests/reader.py asks for it): tells a reader without a card that a card's scores are not like its own
+
+
 def made_by():
     """what a kept score depends on besides the shard's text and the
-    question: the model, the nulls, this reader's code as it was read when
-    the process began, and what runs its tail passes (a change to how a
-    score is made must not find the scores the old code made)"""
-    return [model.VERSION, WORDNULLS, NULL, CODE, model.by(), names.TAIL_ID]
+    question: what it means (the model, the nulls, the tail's weights and
+    how it is made of them), this reader's code as it was read when the
+    process began, and what runs its tail passes (a change to how a score is
+    made must not find the scores the old code made)"""
+    return [[model.VERSION, WORDNULLS, NULL, names.TAIL_ID, SCORED], CODE, model.by()]
 
 
 KEPT = b"F2SCORE1"  # the kept scores' file opens with it
@@ -841,6 +989,14 @@ def kept_scores(path):
     return said, flat
 
 
+def last_first(said, flat):
+    """each score that keep wrote, with its key, the last asked first"""
+    at = len(flat)
+    for k, n in zip(reversed(said["keys"]), reversed(said["lens"])):
+        at -= n
+        yield tuple(k), flat[at:at + n]
+
+
 def recall(path):
     """the scores kept at path taken into SCORES, as asked before those that
     are there; how many it holds then. A file that is missing, empty, or not
@@ -855,14 +1011,38 @@ def recall(path):
         said = {}
     with META:
         if said.get("by") == made_by():
-            at = len(flat)
-            for k, n in zip(reversed(said["keys"]), reversed(said["lens"])):
-                at -= n
-                if tuple(k) not in SCORES and len(SCORES) < SCORES_MAX:
-                    SCORES[tuple(k)] = flat[at:at + n]
-                    SCORES.move_to_end(tuple(k), last=False)
+            for k, score in last_first(said, flat):
+                if k not in SCORES and len(SCORES) < SCORES_MAX:
+                    SCORES[k] = score
+                    SCORES.move_to_end(k, last=False)
         RECALLED[0] = True
         return len(SCORES)
+
+
+GIVEN = [None, {}]  # a card's scores as given read them last: which file that was, and what it holds
+
+
+def given():
+    """the scores that a reader on a card keeps in CARDS_PATH, for one
+    without a card, which takes them before its own. Read again when the
+    file has changed, and never written. A reader of another version may have
+    made them, as long as they mean the same (made_by): two readers are not
+    always started anew at once, and with CODE compared every change of a
+    line would leave this one without them until the other has made all of
+    them again. A file that is missing or can't be used gives none, and is
+    that reader's to deal with"""
+    try:
+        st = os.stat(CARDS_PATH)
+        stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+        if stamp != GIVEN[0]:
+            said, flat = kept_scores(CARDS_PATH) or ({"by": None}, None)
+            GIVEN[:] = stamp, dict(last_first(said, flat)) if said["by"] and said["by"][0] == made_by()[0] else {}
+    except FileNotFoundError:
+        GIVEN[:] = None, {}
+    except (OSError, ValueError, LookupError, TypeError) as e:
+        print("the card's kept scores are not used: %s" % e, flush=True)
+        GIVEN[:] = None, {}
+    return GIVEN[1]
 
 
 def lately(path):
@@ -1003,6 +1183,26 @@ class Lot:
         self.words = None
 
 
+class Again:
+    """a run's shards by their files, each read when it is asked for and not
+    kept. A source's open tail is: its file has other text by and by"""
+
+    def __init__(self, shards):
+        self.of = [sh if sh["path"].endswith("/tail.json") else (sh["path"], key_of(sh)) for sh in shards]
+
+    def __len__(self):
+        return len(self.of)
+
+    def __getitem__(self, i):
+        if isinstance(self.of[i], dict):
+            return self.of[i]
+        path, k = self.of[i]
+        sh = store.read(path)
+        if key_of(sh) != k:
+            raise LookupError("%s has other text than when it was asked about" % path)
+        return sh
+
+
 class Run:
     """a question's shards: their paragraphs (a Lot), and where the scoring
     of them stands"""
@@ -1011,9 +1211,11 @@ class Run:
         self.shards = shards
         self.serial = next(SERIAL)
         # where attention found each shard's state: gpu, ram, disk, prefill; kept, when its scores were kept and no state
-        # was needed; words and late, when the device had no room for it or the run no time and it has its word score alone
+        # was needed; words and late, when the device had no room for it or the run no time and it has its word score alone;
+        # made, how many of the late have paragraphs in the shard made for the question
         self.came = collections.Counter()
         self.until = math.inf  # when the run stops reading shards that are not in memory
+        self.made = {}  # paragraph's place in the run -> its score in the shard made for the question (make)
         self.keys = [key_of(s) for s in shards]
         if len(shards) < 2:  # a shard read alone: made as it is asked, and no set of shards gives up its place for it
             self.lot = Lot(shards)
@@ -1058,22 +1260,27 @@ class Run:
         can hold is refused (Unfit)."""
         if model.tokens(q) > f2pass.TOKENS:
             raise Unfit("the question is %d tokens long and the reader takes at most %d: ask a shorter one" % (model.tokens(q), f2pass.TOKENS))
-        tier = lambda k: 0 if k in STATES.gpu else 1 if k in STATES.ram else 2
+        tier = lambda k: 0 if k in STATES.gpu else 1 if STATES.ready(k) else 2
         self.q, self.many, self.got = q, len(self.shards) > 1, {}
         with META:
+            cards, room = ({}, 0) if CARD else (given(), to_spare())
             for i, k in enumerate(self.keys):
-                if (k, q, self.many) in SCORES:
-                    SCORES.move_to_end((k, q, self.many))
-                    self.got[i] = SCORES[(k, q, self.many)]
+                asked = k, q, self.many
+                if asked in cards and len(cards[asked]) == len(self.shards[i]["spans"]):
+                    self.got[i] = cards[asked]
                     self.came["kept"] += 1
-                elif time.time() - FULL.get(k, -RETRY) < RETRY:
+                elif asked in SCORES:
+                    SCORES.move_to_end(asked)
+                    self.got[i] = SCORES[asked]
+                    self.came["kept"] += 1
+                elif unfit(k, room):
                     self.got[i] = None
                     self.came["words"] += 1
         self.need = {}  # shard key -> the places in the run of the shards with that text, not scored yet
         for i, k in enumerate(self.keys):
             if i not in self.got:
                 self.need.setdefault(k, []).append(i)
-        far = [k for k in self.need if not STATES.near(k)] if self.until < math.inf else []  # those not in memory
+        far = [k for k in self.need if not STATES.ready(k)] if self.until < math.inf else []  # those that take time to come by
         self.far = set(far)
         if len(far) <= ENOUGH:
             far = [k for k in far if not STATES.kept(k)]
@@ -1083,33 +1290,114 @@ class Run:
                 self.order = sorted(self.need, key=lambda k: (tier(k), place.get(k, -1)))
                 self.ahead = 0  # how far into order states have been staged
                 ASKING[self.serial] = self
+            limited = not CARD  # a pass on the processor is left when the run's time is up
+            if limited:
+                f2pass.give_way(until=self.until)
+                with Turn():
+                    self.make()
             while True:
                 with Turn():  # one pass: another run's pass may come between two of this one's
                     if self.late():
-                        self.leave()
+                        self.leave([k for k in self.order if k in self.need and not STATES.ready(k)])
+                        if limited:
+                            f2pass.give_way()
+                        limited = False
                     if not self.need:
                         break
-                    self.turn()
+                    try:
+                        self.turn()
+                    except RuntimeError:
+                        if not (limited and self.late()):
+                            raise
         finally:
+            if not CARD:
+                f2pass.give_way()
             with Turn():
                 ASKING.pop(self.serial, None)
                 for k in [k for k in STAGED if not any(k in r.need for r in ASKING.values())]:
                     del STAGED[k]  # staged for this run alone, and it is done or has failed
         # a shard without attention scores has the mean of the others', which adds nothing to its paragraphs or takes from
-        # them once the scores are put in standard units: they stand among the run's by their words
+        # them once the scores are put in standard units: they stand among the run's by their words, but for those that
+        # have a score of the made shard's
+        self.made = {i: x for i, x in self.made.items() if self.got[self.lot.shard[i]] is None}
         read = [x for scores in self.got.values() if scores is not None for x in scores] if None in self.got.values() else []
+        self.read = len(read)
+        read += self.made.values()
         mean = sum(read) / max(len(read), 1)
         out = array.array("f")
         for i, sh in enumerate(self.shards):
             out.extend(self.got[i] if self.got[i] is not None else [mean] * len(sh["spans"]))
+        for i, x in self.made.items():
+            out[i] = x
         return out
+
+    def make(self):
+        """one small shard made for the question of the shards nobody has
+        read: their paragraphs likeliest by their words, each with the
+        record it is of and its two neighbours, MADE tokens of them, twice
+        that when the question has nothing else to go by. It is read and
+        scored at once, before the states that are kept, which the disk
+        reads meanwhile, and dropped when it has not left them their part of
+        the question's time (SHARE). Neither its state nor its scores are
+        kept: they stand in for this answer until catch_up has read the
+        shards"""
+        lot, keys = self.lot, self.keys
+        new = {k for k in self.need if not STATES.near(k) and not STATES.kept(k)} if MADE > 0 and WAIT > 0 else ()
+        if not new or time.monotonic() > self.until - WAIT / 2:  # it waited for other questions: there is no time for one
+            return
+        self.stage()
+        others = len(new) < len(self.need)
+        left = MADE if others or any(self.got.values()) else 2 * MADE
+        end = self.until - WAIT * (1 - SHARE) if others else self.until
+        order = f2pass.fuse(self.bm, array.array("f", bytes(4 * len(lot.paras))), lot.shard, 0, NEIGHBOUR, SHARD)
+        likeliest = self.distinct(i for i in order if self.may[i] and self.bm[i] > 0 and keys[lot.shard[i]] in new)
+        had = {}  # paragraph's place in the run -> its record's: the shard, and where its head begins there
+        for i in itertools.islice(likeliest, 200):
+            for j in (i, i - 1, i + 1):
+                if not 0 <= j < len(lot.paras) or lot.shard[j] != lot.shard[i] or j in had or lot.paras[j][2] > 8 * left:  # it cannot fit
+                    continue
+                si, _, chars, x, y = lot.paras[j]
+                of = self.shards[si]["text"]
+                record = si, of.rfind("\n== ", 0, x) + 1
+                head = "" if record in had.values() else of[record[1]:of.index("\n", record[1]) + 1]
+                cost = model.count("%s[p10] %s\n" % (head, of[y - chars:y]))
+                if cost <= left:
+                    had[j] = record
+                    left -= cost
+        if not had:
+            return
+        text, spans, last = "", [], None
+        for j in sorted(had):
+            si, _, chars, _, y = lot.paras[j]
+            of, record = self.shards[si]["text"], had[j]
+            if record != last:
+                last = record
+                text += "\n" * bool(text) + of[record[1]:of.index("\n", record[1]) + 1]
+            line = "[p%d] %s\n" % (len(spans) + 1, of[y - chars:y])
+            spans.append((len(text), len(text) + len(line) - 1, chars))
+            text += line
+        sh = {"text": text, "spans": spans}
+        f2pass.give_way(until=end)
+        try:
+            state = model.unpack(first_reading(sh), kept=False)
+            null = wordnull(state, self.q, self.pool()) if WORDNULLS > 0 and len(self.pool()) >= 64 else model.scores(state, "N/A")
+            self.made = dict(zip(sorted(had), net(model.scores(state, self.q), null, sh)))
+        except RuntimeError as e:
+            if isinstance(e, f2pass.NoRoom) or time.monotonic() > end:  # the words alone then
+                return
+            raise
+        finally:
+            f2pass.give_way(until=self.until)
+        self.came["made"] = len({lot.shard[j] for j in had})
 
     def full(self, k, runs):
         """the device has no room for the shard k, with nothing else of the
-        tier's there: the runs that wait for it do without its attention
-        scores"""
-        FULL[k] = time.time()
-        print("no room for a shard of %d characters: ranked by its words" % len(self.shards[self.keys.index(k)]["text"]), file=sys.stderr, flush=True)
+        tier's there, or the process without a card for its first reading:
+        the runs that wait for it do without its attention scores"""
+        shard = self.shards[self.need[k][0]]
+        FULL[k] = time.time() if CARD else takes(shard)
+        print("no room for a shard of %d characters%s: ranked by its words" % (
+            len(shard["text"]), "" if CARD else ", which takes %.1f GB, and the limit leaves %.1f" % (FULL[k] / 1e9, to_spare() / 1e9)), file=sys.stderr, flush=True)
         for r in runs:
             for i in r.need.pop(k):
                 r.got[i] = None
@@ -1134,23 +1422,36 @@ class Run:
         now = time.monotonic()
         return now > self.until or now > self.until - WAIT + SOON and len(self.far - self.need.keys()) >= ENOUGH
 
-    def leave(self):
-        """the shards still not in memory done without their attention
-        scores, and left for catch_up to score"""
-        rest = copy.copy(self)
-        rest.need = {k: self.need.pop(k) for k in self.order if k in self.need and not STATES.near(k)}
-        if not rest.need:
+    def leave(self, keys):
+        """the shards keys done without their attention scores, and left for
+        catch_up to score, beside those the question left before"""
+        if not keys:
             return
-        for i in itertools.chain(*rest.need.values()):
+        more = {k: self.need.pop(k) for k in keys}
+        self.far -= more.keys()
+        for i in itertools.chain(*more.values()):
             self.got[i] = None
             self.came["late"] += 1
-        rest.got, rest.came = {}, collections.Counter()
         if not LEFT:
             threading.Thread(target=catch_up, daemon=True).start()
-        LEFT[(self.q, tuple(self.keys))] = rest
-        LEFT.move_to_end((self.q, tuple(self.keys)))
+        asked = self.q, tuple(self.keys)
+        rest = LEFT.get(asked)
+        if rest is None:
+            rest = copy.copy(self)
+            rest.need, rest.got, rest.came = {}, {}, collections.Counter()
+        rest.need.update(more)
+        LEFT[asked] = rest
+        LEFT.move_to_end(asked)
         if len(LEFT) > LEFT_MAX:
             LEFT.popitem(last=False)
+
+    def let_go(self):
+        """the texts of a run that is left to catch_up, and what was counted of them, given up: its shards are read again as they are scored"""
+        self.pool()
+        self.lot = types.SimpleNamespace(words=self.lot.words)
+        self.bm = self.held = self.may = None
+        if not isinstance(self.shards, Again):
+            self.shards = Again(self.shards)
 
     def stage(self, taken=()):
         """up to AHEAD of this run's next states the GPU lacks, staged for
@@ -1160,8 +1461,9 @@ class Run:
         in passing is never among the GPU's, so a run that leads again would
         else stage what its pass has just unpacked, for nobody to take. For
         a run left to catch_up it is one, so that a question that comes has
-        one read to wait for"""
-        while len(STAGED) < (AHEAD if self.serial in ASKING else 1) and self.ahead < len(self.order):
+        one read to wait for; without a card a pass's, since reading and
+        unpacking a state then take about as long, and go on side by side"""
+        while len(STAGED) < (AHEAD if self.serial in ASKING else 1 if CARD else BATCH) and self.ahead < len(self.order):
             k = self.order[self.ahead]
             self.ahead += 1
             if (k in self.need and k not in taken and k not in STAGED and k not in STATES.gpu
@@ -1178,7 +1480,9 @@ class Run:
         shard without a state takes as long as many passes over others, so
         a pass that has read one takes no other when another run waits or
         this one's time is up. A run left to catch_up is scored with the
-        others left"""
+        others left. Where the process's limit leaves no room for the largest
+        pass, what can be made again is given up, and if that is not enough a
+        pass holds one shard"""
         mine = (k for k in self.order if k in self.need)
         first = next(mine)
         runs, qs = [self], [self.q]
@@ -1188,7 +1492,11 @@ class Run:
                 runs.append(r)
                 if r.q not in qs:
                     qs.append(r.q)
-        room = max(1, min(BATCH, PASS // model.together(qs)))
+        most = BATCH
+        if not CARD and to_spare() < A_PASS:
+            let_go()
+            most = BATCH if to_spare() >= A_PASS else 1
+        room = max(1, min(most, PASS // model.together(qs)))
         keys = [first] + list(itertools.islice((k for k in mine if all(k in r.need for r in runs)), room - 1))
         among = frozenset(ASKING)
         later = frozenset().union(*(r.need.keys() for r in ASKING.values()))  # what a run being scored still reads, this pass's shards among them
@@ -1198,7 +1506,13 @@ class Run:
             self.stage(taken)
             taken.add(k)
             where = k in STATES.gpu and "gpu" or k in STATES.ram and "ram" or STATES.kept(k) and "disk" or "prefill"
-            if batch and (where == "prefill" and WANT[0] > 1 or where in ("prefill", "disk") and self.late()):
+            if where == "prefill" and asked and WAIT > 0 and not CARD:  # the processor takes minutes to read a few: no question waits for one
+                self.leave([k])
+                continue
+            if asked and k in STAGED:
+                STAGED[k].wait(max(0.0, min(self.until - time.monotonic(), threading.TIMEOUT_MAX)))
+            late = not STATES.ready(k) and (asked or CARD) and self.late()
+            if batch and (where == "prefill" and WANT[0] > 1 or late) or late and asked:
                 break
             try:
                 state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial if asked else None, self.pool, among)
@@ -1223,10 +1537,7 @@ class Run:
                 continue
             for r in runs:
                 for i in r.need.pop(k):
-                    nvec = null
-                    if NULL_SCALE != 1.0 and null is not None:
-                        nvec = array.array("f", (x * NULL_SCALE for x in null))
-                    score = f2pass.less(row[qs.index(r.q)], nvec, roots(r.shards[i]))  # less the null, over the root: in single precision, step by step
+                    score = net(row[qs.index(r.q)], null, r.shards[i])
                     r.got[i] = score
                     r.came[where] += 1
                     if not keep:
@@ -1236,6 +1547,18 @@ class Run:
                         CHANGED[0] = True
                         while len(SCORES) > SCORES_MAX:
                             SCORES.popitem(last=False)
+        if not CARD:
+            trim()
+
+    def distinct(self, order):
+        """the paragraphs of order, but for one that repeats one before it"""
+        taken = []
+        for i in order:
+            si, _, chars, _, y = self.lot.paras[i]
+            text = said(self.shards[si]["text"][y - chars:y])  # the line less its label
+            if not any(repeats(text, t) for t in taken):
+                yield i
+                taken.append(text)
 
     def pick(self, q, budget, who=(), since=None):
         """shard key -> (label number, rank) pairs in label order, the
@@ -1248,35 +1571,27 @@ class Run:
         lot, out = self.lot, {k: [] for k in self.keys}
         self.bm, self.held = bm25.scores(lot.counts, len(lot.paras), q)
         self.may = [(not who or by in who) and (not since or (ts or "") >= since) for by, ts in zip(lot.authors, lot.times)]
-        with META:
-            BUSY[0] += 1
-        try:
+        with Asked():
             att = self.attention(q)
-        finally:
-            with META:
-                BUSY[0] -= 1
         if not lot.paras:
             return out
         # the paragraphs best first: each one's word score and WEIGHT times its attention score, each over the run's
         # mean and deviation; plus NEIGHBOUR times the better of its two neighbours' in its shard (a paragraph next to
         # a strong one is likelier to bear on the question than one that stands alone); plus SHARD times the best in
         # its shard (a shard that holds a strong paragraph is likelier to hold others that bear on it)
-        order = f2pass.fuse(self.bm, att, lot.shard, WEIGHT, NEIGHBOUR, SHARD)
+        weight = WEIGHT
+        if self.made:  # few paragraphs have a score then, and the deviation is theirs, not the run's with all the others at the mean
+            weight = (WEIGHT if self.read else ALONE) * math.sqrt((self.read + len(self.made)) / len(att))
+        order = f2pass.fuse(self.bm, att, lot.shard, weight, NEIGHBOUR, SHARD)
         # of a shard without attention scores, the paragraphs that hold a word of the question
-        reach = [x >= FLOOR if self.got[lot.paras[i][0]] is not None else self.bm[i] > 0 for i, x in enumerate(att)] if who else None
-        used, taken = 0.0, []
-        for i in order:
-            if not self.may[i] or who and not reach[i]:
-                continue
-            si, label, chars, x, y = lot.paras[i]
-            text = said(self.shards[si]["text"][y - chars:y])  # the line less its label
-            if any(repeats(text, t) for t in taken):
-                continue
+        reach = [x >= FLOOR if self.got[lot.paras[i][0]] is not None or i in self.made else self.bm[i] > 0 for i, x in enumerate(att)] if who else None
+        used = 0.0
+        for rank, i in enumerate(self.distinct(i for i in order if self.may[i] and (not who or reach[i])), 1):
+            si, label, chars, _, _ = lot.paras[i]
             cost = chars / CHARS_PER_TOKEN
             if used + cost > budget and used > 0:
                 break
-            taken.append(text)
-            out[self.keys[si]].append((label, len(taken)))
+            out[self.keys[si]].append((label, rank))
             used += cost
         return {k: sorted(v) for k, v in out.items()}
 
@@ -1287,13 +1602,18 @@ def catch_up():
     again has the answer it would have had with no limit; ends when none is
     left. A state stays in memory only where there is room. One the device
     has no room for is not tried again (Run.full), and a run whose scoring
-    fails is dropped"""
+    fails is dropped. The processor's work here has the time that others
+    leave, and is dropped, to be done again, when a question comes"""
+    if not CARD:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)  # this thread and those it starts, not the process (Linux)
+        f2pass.give_way(BUSY)
     while True:
         while BUSY[0] > 0:
             time.sleep(0.05)
         with Turn():
             asked, run = next(reversed(LEFT.items()))
-            run.need = {k: at for k, at in run.need.items() if (k, run.q, run.many) not in SCORES}  # it may have been asked again
+            room = 0 if CARD else to_spare()
+            run.need = {k: at for k, at in run.need.items() if (k, run.q, run.many) not in SCORES and not unfit(k, room)}  # it may have been asked again
             if not run.need:
                 del LEFT[asked]
                 if not LEFT:
@@ -1310,6 +1630,8 @@ def catch_up():
             try:
                 run.turn()
             except Exception:
+                if BUSY[0] > 0 and not CARD:  # it gave way
+                    continue
                 traceback.print_exc()
                 run.need = {}
 
@@ -1346,6 +1668,9 @@ def notice(question, names, who=(), depth=None, since=None):
     packed since the question listed its shards: nothing is ranked then"""
     until = time.monotonic() + WAIT if WAIT > 0 else math.inf
     names = [(nm["source"], int(nm["n"])) for nm in names]
+    if not CARD and 0.18e6 * len(names) + A_PASS > to_spare():  # its texts and counts were 1.4 GB for 8,494 shards
+        with Turn():
+            let_go()
     STORE.ahead([STORE.files(*nm) for nm in names])  # with no lock held: most of the disk's time is spent here
     with META:
         found = [(nm, held(*nm)) for nm in names]
@@ -1392,6 +1717,29 @@ def answer_named(source, n, question):
     return None if sh is None else Run([sh]).pick(question, SHARD_BUDGET)[key_of(sh)]
 
 
+def aside():
+    """whether the reader this one stands in for answers, and so has the
+    questions to itself"""
+    try:
+        with urllib.request.urlopen(FIRST + "/health", timeout=2) as answer:
+            return answer.status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def standing_aside(there, every=5):
+    """BUSY kept above 0 while the reader this one stands in for answers
+    (there: whether it did, and BUSY counts it), as if a run were being
+    scored: so what is done between questions (catch_up, rewarm) is done by
+    one of the two, since both keep their states in one directory"""
+    while True:
+        time.sleep(every)
+        if aside() != there:
+            there = not there
+            with META:
+                BUSY[0] += 1 if there else -1
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1408,6 +1756,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
+            if FIRST and aside():
+                return self.send(503, {"error": "the reader at %s answers: ask it" % FIRST})
             self.send(200, {"status": "ok"})
         elif self.path == "/stats":
             self.send(200, {"gpu_states": len(STATES.gpu), "gpu_gb": STATES.gpu_b / 1e9,
@@ -1418,14 +1768,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, {"error": "not found"})
 
     def do_POST(self):
+        if FIRST and aside():
+            self.body()
+            return self.send(503, {"error": "the reader at %s answers: ask it" % FIRST})
         try:
             if self.path == "/v1/episteme/run":
                 req, t = self.body(), time.time()
-                n, came, reads = notice(req["question"], req["shards"], frozenset(req.get("authors") or ()),
-                                        None if req.get("depth") is None else float(req["depth"]), req.get("since"))
-                why = {"words": "the reader's device had no room to read them",
-                       "late": "reading them would have taken too long. The reader goes on with them now, and the same question asked again later counts them in"}
+                with Asked():
+                    n, came, reads = notice(req["question"], req["shards"], frozenset(req.get("authors") or ()),
+                                            None if req.get("depth") is None else float(req["depth"]), req.get("since"))
+                why = {"words": "the reader had not enough memory to read them",
+                       "late": "reading them would have taken too long. The reader goes on now with those it has the memory for, and the same question asked again later counts them in"}
                 note = "; ".join("%d of the run's %d shards ranked by their words alone: %s" % (came[k], n, why[k]) for k in why if k in came)
+                if "made" in came:
+                    note += "; the likeliest paragraphs of %d of them were read" % came["made"]
                 return self.send(200, {"shards": n, "ms": round((time.time() - t) * 1000), "states": came,
                                        "ranked": n > 0, **({"reads": reads} if n else {}), **({"note": note} if note else {})})
             if self.path == "/v1/episteme/read":
@@ -1473,7 +1829,9 @@ def warm():
 
 
 if __name__ == "__main__":
-    HIGH = memory_high()
+    if not CARD:
+        ctypes.CDLL("libc.so.6").mallopt(-8, 2)  # M_ARENA_MAX: else malloc keeps what the passes freed in an arena for each question's thread, 1.5 GB after sixty
+    HIGH = limit("memory.high")
     RAM_BYTES = under(RAM_BYTES, HIGH, HEADROOM)
     warm()
     try:
@@ -1481,6 +1839,10 @@ if __name__ == "__main__":
     except OSError as e:
         had = "no kept scores (%s; none are written until it is read)" % e
     threading.Thread(target=keeper, args=(SCORES_PATH,), daemon=True).start()
+    if FIRST:
+        BUSY[0] = int(aside())
+        print("standing in for the reader at %s, which %s" % (FIRST, "answers" if BUSY[0] else "does not answer"), flush=True)
+        threading.Thread(target=standing_aside, args=(BUSY[0] > 0,), daemon=True).start()
     if WARM and RAM_BYTES > 0:
         threading.Thread(target=rewarming, args=(SCORES_PATH,), daemon=True).start()
     signal.signal(signal.SIGTERM, stop)
