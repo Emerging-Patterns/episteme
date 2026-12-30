@@ -1,6 +1,6 @@
 # episteme
 
-Summary-less RAG for [Bend 2](https://github.com/bendlang/bend): retrieve relevant records without summaries or embeddings.
+Summary-less RAG written in [Bend 2](https://github.com/bendlang/bend): retrieve relevant records without summaries or embeddings.
 
 See [docs/reference.md](docs/reference.md) for the record schema, reader setup, and full command reference.
 
