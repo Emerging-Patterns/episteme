@@ -1,3 +1,5 @@
+![episteme](https://raw.githubusercontent.com/Emerging-Patterns/.github/main/assets/banners/episteme.png)
+
 # episteme
 
 Summary-less RAG written in [Bend 2](https://github.com/bendlang/bend): retrieve relevant records without summaries or embeddings.
