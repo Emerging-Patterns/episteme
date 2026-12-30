@@ -39,7 +39,8 @@
 # labels, how ranks order what is printed, and the print budget, not that
 # the ranked order is the right one for the question,
 # laws/ToolQueryIsCliQuery.bend and
-# laws/ToolReadsEveryArgument.bend (the server's tool calls),
+# laws/ToolReadsEveryArgument.bend (the server's tool calls;
+# laws/CallAnswersAsItsProcess.bend says how each is run),
 # laws/TelemetryLineOfARun.bend (telemetry),
 # laws/CliNamesItsCommands.bend (the command line, src/cli.bend), and
 # laws/HitsCountRecalled.bend and laws/CoverageAddsOverExcerpts.bend (the
@@ -51,12 +52,14 @@
 # laws/ShardLabelsNumberParagraphs.bend, a quantified law no guarantee
 # claims. They promise nothing beyond the equality each states.
 import Base
+import ./laws/AnswerOutlivesItsRunFiles.bend as AnswerOutlivesItsRunFiles
 import ./laws/AskingsArePassedOver.bend as AskingsArePassedOver
 import ./laws/AuthorKeepsNamedAuthors.bend as AuthorKeepsNamedAuthors
 import ./laws/BareDotIsNoSource.bend as BareDotIsNoSource
 import ./laws/BestRankedArePrinted.bend as BestRankedArePrinted
 import ./laws/BlankLinesSeparateParagraphs.bend as BlankLinesSeparateParagraphs
 import ./laws/BookPacksIntoShards.bend as BookPacksIntoShards
+import ./laws/CallAnswersAsItsProcess.bend as CallAnswersAsItsProcess
 import ./laws/ChangedRecordKeepsItsPlace.bend as ChangedRecordKeepsItsPlace
 import ./laws/ChatSourceDirName.bend as ChatSourceDirName
 import ./laws/CliNamesItsCommands.bend as CliNamesItsCommands
@@ -105,6 +108,7 @@ import ./laws/NoSinceChangesNothing.bend as NoSinceChangesNothing
 import ./laws/NoticeAnswerTellsReads.bend as NoticeAnswerTellsReads
 import ./laws/NumberIdsFail.bend as NumberIdsFail
 import ./laws/OnlyTheLastShardIsOpen.bend as OnlyTheLastShardIsOpen
+import ./laws/OnlyWhatIsThereIsTaken.bend as OnlyWhatIsThereIsTaken
 import ./laws/OrderedTakesFirstRead.bend as OrderedTakesFirstRead
 import ./laws/OtherSourceNotRecalled.bend as OtherSourceNotRecalled
 import ./laws/OverlapIsRecalled.bend as OverlapIsRecalled
@@ -132,6 +136,8 @@ import ./laws/ResolveCountsUnknownLabels.bend as ResolveCountsUnknownLabels
 import ./laws/ResolveKeepsNamedParagraphs.bend as ResolveKeepsNamedParagraphs
 import ./laws/SchemaAdmitsShardLabels.bend as SchemaAdmitsShardLabels
 import ./laws/ScoreHitsCountsOverlaps.bend as ScoreHitsCountsOverlaps
+import ./laws/ServeCallIsNoCommand.bend as ServeCallIsNoCommand
+import ./laws/ServeRunsOneProgram.bend as ServeRunsOneProgram
 import ./laws/ShardHoldsOneSource.bend as ShardHoldsOneSource
 import ./laws/ShardJsonRefusesBadRange.bend as ShardJsonRefusesBadRange
 import ./laws/ShardJsonRefusesEmptyRecord.bend as ShardJsonRefusesEmptyRecord

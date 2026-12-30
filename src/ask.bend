@@ -45,7 +45,9 @@
 # searching) to `runs/<ISO time>/<source with / as _>.md`, sources whose names
 # are then one in one file (laws/RunFilesHoldEverySource.bend; the
 # directory made with `mkdir` without `-p`, so a name in use is never shared:
-# `<ISO time>-1`, `-2`, ... up to 99 are tried next), each page after the
+# `<ISO time>-1`, `-2`, ... up to 99 are tried next; when they can't be
+# written the answer is printed all the same, with why in their place, and
+# the exit code is 1, laws/AnswerOutlivesItsRunFiles.bend), each page after the
 # first that holds an excerpt (`Rank.rest` with 99 pages at most,
 # laws/NextBestAreInPages.bend; a page's reads resolved and merged as the
 # printed ones are) to `page-<k>.md` beside them, `k` from 2, and `INDEX.md`
@@ -197,6 +199,7 @@ import ./excerpt.bend as E
 import ./read.bend as Rd
 import ./answer.bend as An
 import ./echo.bend as Ec
+import ./missing.bend as M
 import ./packed.bend as K
 import ./store.bend as St
 import ./pool.bend as Pl
@@ -574,108 +577,170 @@ def Ask.recent(since: Maybe<&2, String>, ls: List<&2, St.Light>) -> List<&2, St.
     case Some{+at}:
       Ask.recent.go(ls, at)
 
+# the next step of writing a run's files when the one before it worked, else
+# why it did not
+def Ask.next(
+  -A: Data,
+  -B: Data,
+  res: Result<&2, &2, String, A>,
+  next: A -> IO(Result<&2, &2, String, B>)
+) -> IO(Result<&2, &2, String, B>):
+  match res:
+    case Fail{why}:
+      IO.pure(Result<&2, &2, String, B>, Fail{why})
+    case Done{got}:
+      next(got)
+
 # write the run files named, each its sources' excerpts, under dir
-def Ask.files(names: List<&2, String>, +dir: String, +fs: List<&2, Rd.Filed>) -> IO(Unit):
+def Ask.files(names: List<&2, String>, +dir: String, +fs: List<&2, Rd.Filed>) -> IO(Result<&2, &2, String, Unit>):
   match names:
     case Nil{}:
-      IO.pure(Unit, Unit{})
+      IO.pure(Result<&2, &2, String, Unit>, Done{Unit{}})
     case Con{+name, rest}:
-      do IO<Unit>:
-        St.Store.put(dir ++ "/" ++ name, E.Excerpt.lines(Rd.Read.of_file(name, fs)))
-        Ask.files(rest, dir, fs)
+      do IO<Result<&2, &2, String, Unit>>:
+        res : Result<&2, &2, String, Unit> <- St.Store.put(dir ++ "/" ++ name,
+          E.Excerpt.lines(Rd.Read.of_file(name, fs)))
+        Ask.next(Unit, Unit, res, _u => Ask.files(rest, dir, fs))
 
 # base for idx 0, else base-<idx>
 def Ask.name(+base: String, +idx: U32) -> String:
   Bool.pick(String, U32.is_eq(idx, 0), base, base ++ "-" ++ U32.show(idx))
 
-# True when mkdir made the directory
-def Ask.made(res: Result<&1, &1, U32 & String, U32 & (String & String)>) -> Bool:
-  match res:
-    case Fail{_err}:
-      False{}
-    case Done{(code, _out)}:
-      U32.is_eq(code, 0)
+# make a directory with mkdir and these arguments
+def Ask.mkdir(args: List<&1, String>) -> IO(Result<&2, &2, String, Unit>):
+  do IO<Result<&2, &2, String, Unit>>:
+    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mkdir", args, "", 65536, 60000)
+    return M.Missing.made(res)
 
-# the directory when it was made, else the next name
-def Ask.claimed(made: Bool, dir: String, next: Unit -> IO(String)) -> IO(String):
-  match made:
-    case True{}:
-      IO.pure(String, dir)
-    case False{}:
+# the next name, or why there is none
+def Ask.further(
+  stop: Maybe<&2, String>,
+  next: Unit -> IO(Result<&2, &2, String, String>)
+) -> IO(Result<&2, &2, String, String>):
+  match stop:
+    case None{}:
       next(Unit{})
+    case Some{why}:
+      IO.pure(Result<&2, &2, String, String>, Fail{why})
+
+# the directory when it was made, else the next name when another run has
+# this one
+def Ask.claimed(
+  made: Result<&2, &2, String, Unit>,
+  +dir: String,
+  next: Unit -> IO(Result<&2, &2, String, String>)
+) -> IO(Result<&2, &2, String, String>):
+  match made:
+    case Done{_u}:
+      IO.pure(Result<&2, &2, String, String>, Done{dir})
+    case Fail{+why}:
+      do IO<Result<&2, &2, String, String>>:
+        there : Result<&1, &1, U32 & String, List<&2, String>> <- Sys.dir.list(dir)
+        Ask.further(M.Missing.taken(there, why), next)
 
 # the run directory at base, or base-<idx> for the first idx from 1 that is
 # free: mkdir without -p claims it, so two runs in one instant never share
-# one; tries at most 100 names
-def Ask.claim(tries: Nat, +base: String, +idx: U32) -> IO(String):
+# one; tries at most 100 names, and none after one that no other run has and
+# that could not be made (laws/OnlyWhatIsThereIsTaken.bend)
+def Ask.claim(tries: Nat, +base: String, +idx: U32) -> IO(Result<&2, &2, String, String>):
   match tries:
     case 0n:
-      St.Store.die(String, "no free run directory at " ++ base)
+      IO.pure(Result<&2, &2, String, String>, Fail{"no free run directory at " ++ base})
     case 1n+more:
       +dir = Ask.name(base, idx)
-      do IO<String>:
-        res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mkdir", [dir], "", 65536, 60000)
-        Ask.claimed(Ask.made(res), dir, _u => Ask.claim(more, base, U32.inc(idx)))
+      do IO<Result<&2, &2, String, String>>:
+        made : Result<&2, &2, String, Unit> <- Ask.mkdir([dir])
+        Ask.claimed(made, dir, _u => Ask.claim(more, base, U32.inc(idx)))
 
 # save a page's excerpts to its file under dir, nothing for a page that
 # holds none
-def Ask.page(empty: Bool, dir: String, k: Nat, xs: List<&2, E.Ex>) -> IO(Unit):
+def Ask.page(empty: Bool, dir: String, k: Nat, xs: List<&2, E.Ex>) -> IO(Result<&2, &2, String, Unit>):
   match empty:
     case True{}:
-      IO.pure(Unit, Unit{})
+      IO.pure(Result<&2, &2, String, Unit>, Done{Unit{}})
     case False{}:
       St.Store.put(dir ++ "/" ++ Rd.Read.page.file(k), E.Excerpt.render(xs))
 
 # write the pages k, k + 1, ... to page-<k>.md under dir
-def Ask.pages(pages: List<&2, List<&2, E.Ex>>, +dir: String, +k: Nat) -> IO(Unit):
+def Ask.pages(pages: List<&2, List<&2, E.Ex>>, +dir: String, +k: Nat) -> IO(Result<&2, &2, String, Unit>):
   match pages:
     case Nil{}:
-      IO.pure(Unit, Unit{})
+      IO.pure(Result<&2, &2, String, Unit>, Done{Unit{}})
     case Con{+xs, rest}:
-      do IO<Unit>:
-        Ask.page(List.is_empty(&2, E.Ex, xs), dir, k, xs)
-        Ask.pages(rest, dir, 1n+k)
+      do IO<Result<&2, &2, String, Unit>>:
+        res : Result<&2, &2, String, Unit> <- Ask.page(List.is_empty(&2, E.Ex, xs), dir, k, xs)
+        Ask.next(Unit, Unit, res, _u => Ask.pages(rest, dir, 1n+k))
 
 # INDEX.md of a run's files: a line per page after the first, then a line
 # per source
 def Ask.index(+all: List<&2, E.Ex>, pages: List<&2, List<&2, E.Ex>>) -> String:
   Rd.Read.index.pages(pages, 2n) ++ Rd.Read.index(Rd.Read.sources(all, []), all)
 
-# write the excerpts to run files under runs/<now>/: each source's excerpts
-# to its file (Read.file), the pages after the first to page-<k>.md and INDEX.md;
-# answers Read.more of the directory, some whether any excerpt is printed.
-# The files are written plainly (Store.put): the directory is this run's own
-# and is named only after all of them are written
-def Ask.spill(some: Bool, +xs: List<&2, E.Ex>, +pages: List<&2, List<&2, E.Ex>>) -> IO(String):
-  do IO<String>:
+# write a run's files under its directory: each source's excerpts to its
+# file (Read.file), the pages after the first to page-<k>.md and INDEX.md.
+# They are written plainly (Store.put): the directory is this run's own and
+# is named only after all of them are written
+def Ask.fill(+dir: String, +xs: List<&2, E.Ex>, +pages: List<&2, List<&2, E.Ex>>) -> IO(Result<&2, &2, String, Unit>):
+  do IO<Result<&2, &2, String, Unit>>:
+    index : Result<&2, &2, String, Unit> <- St.Store.put(dir ++ "/INDEX.md", Ask.index(xs, pages))
+    +fs : List<&2, Rd.Filed> = Rd.Read.filed(xs)
+    files : Result<&2, &2, String, Unit> <- Ask.next(Unit, Unit, index, _u => Ask.files(Rd.Read.files(fs), dir, fs))
+    Ask.next(Unit, Unit, files, _u => Ask.pages(pages, dir, 2n))
+
+# write the excerpts to run files under runs/<now>/ (Ask.fill): Read.more of
+# the directory, some whether any excerpt is printed, or why they could not
+# be written
+def Ask.spill(+some: Bool, +xs: List<&2, E.Ex>, +pages: List<&2, List<&2, E.Ex>>) -> IO(Result<&2, &2, String, String>):
+  do IO<Result<&2, &2, String, String>>:
     stamp : String <- Sys.time.now_iso()
     +runs : String <- St.Store.path("runs")
-    St.Store.mkdir(runs)
-    +dir : String <- Ask.claim(100n, runs ++ "/" ++ stamp, 0)
-    St.Store.put(dir ++ "/INDEX.md", Ask.index(xs, pages))
-    +fs : List<&2, Rd.Filed> = Rd.Read.filed(xs)
-    Ask.files(Rd.Read.files(fs), dir, fs)
-    Ask.pages(pages, dir, 2n)
-    return Rd.Read.more(some, dir, String.drop(dir, 1n+String.length(runs)))
+    under : Result<&2, &2, String, Unit> <- Ask.mkdir(["-p", runs])
+    got : Result<&2, &2, String, String> <- Ask.next(Unit, String, under, _u =>
+      Ask.claim(100n, runs ++ "/" ++ stamp, 0))
+    Ask.next(String, String, got, +dir => do IO<Result<&2, &2, String, String>>:
+      res : Result<&2, &2, String, Unit> <- Ask.fill(dir, xs, pages)
+      Ask.next(Unit, String, res, _u => IO.pure(Result<&2, &2, String, String>,
+        Done{Rd.Read.more(some, dir, String.drop(dir, 1n+String.length(runs)))})))
+
+# the line after the excerpts of a run that is not whole, some whether any
+# is printed: where the run files are, or why there are none; and whether
+# they are written
+def Ask.line(some: Bool, got: Result<&2, &2, String, String>) -> String & Bool:
+  match got:
+    case Done{more}:
+      (more, True{})
+    case Fail{why}:
+      (Rd.Read.unwritten(some, why), False{})
 
 # whether there are any excerpts
 def Ask.some(xs: List<&2, E.Ex>) -> Bool:
   Bool.not(List.is_empty(&2, E.Ex, xs))
 
+# print a line and answer what is beside it
+def Ask.lined(line: String & Bool) -> IO(Bool):
+  match line:
+    case (text, written):
+      do IO<Bool>:
+        IO.print(text)
+        return written
+
 # print the excerpts; when the run is not whole, also write all the readers
-# named to run files and print where
-def Ask.deliver(whole: Bool, +xs: List<&2, E.Ex>, all: List<&2, E.Ex>, pages: List<&2, List<&2, E.Ex>>) -> IO(Unit):
+# named to run files and print where, or why they could not be written;
+# answers whether nothing is left unwritten
+def Ask.deliver(whole: Bool, +xs: List<&2, E.Ex>, all: List<&2, E.Ex>, pages: List<&2, List<&2, E.Ex>>) -> IO(Bool):
   match whole:
     case True{}:
-      IO.write(E.Excerpt.render(xs))
-    case False{}:
-      do IO<Unit>:
+      do IO<Bool>:
         IO.write(E.Excerpt.render(xs))
-        more : String <- Ask.spill(Ask.some(xs), all, pages)
-        IO.print(more)
+        return True{}
+    case False{}:
+      do IO<Bool>:
+        IO.write(E.Excerpt.render(xs))
+        got : Result<&2, &2, String, String> <- Ask.spill(Ask.some(xs), all, pages)
+        Ask.lined(Ask.line(Ask.some(xs), got))
 
 # print the run: one JSON object, the footer on stderr; or the excerpts,
-# then the footer
+# then the footer; answers whether nothing is left unwritten
 def Ask.out(
   json: Bool,
   xs: List<&2, E.Ex>,
@@ -685,16 +750,18 @@ def Ask.out(
   all: List<&2, E.Ex>,
   whole: Bool,
   pages: List<&2, List<&2, E.Ex>>
-) -> IO(Unit):
+) -> IO(Bool):
   match json:
     case True{}:
-      do IO<Unit>:
+      do IO<Bool>:
         IO.print(Rd.Read.report(xs, rs, names))
         IO.print_err(foot)
+        return True{}
     case False{}:
-      do IO<Unit>:
-        Ask.deliver(whole, xs, all, pages)
+      do IO<Bool>:
+        written : Bool <- Ask.deliver(whole, xs, all, pages)
         IO.print("\n" ++ foot)
+        return written
 
 # the first source of a shard's sources, or ""
 def Ask.source(srcs: List<&2, String>) -> String:
@@ -748,8 +815,9 @@ def Ask.done(got: An.Got, json: Bool, +t0: Nat) -> IO(U32):
     case An.Got{xs, +rs, +names, unknown, all, whole, pages, ends}:
       do IO<U32>:
         t1 : Nat <- IO.now()
-        Ask.out(json, xs, rs, names, Ask.foot(rs, names, unknown, Nat.sub(t1, t0), ends), all, whole, pages)
-        return Rd.Read.code(rs)
+        written : Bool <- Ask.out(json, xs, rs, names, Ask.foot(rs, names, unknown, Nat.sub(t1, t0), ends),
+          all, whole, pages)
+        return Rd.Read.code.told(written, rs)
 
 # why a run did not happen, and the exit code `ask` stops with
 type Refusal is Data:  # noqa: L001 IO shell type: no law can import this module (foreign effects)
@@ -1246,8 +1314,17 @@ def Ask.run(
 
 # --- for the server ---
 
+# the line that says where the run files are, then their INDEX.md; or the
+# line that says why there are none
+def Ask.where(line: String & Bool, index: Unit -> String) -> String:
+  match line:
+    case (text, True{}):
+      String.concat([text, "\n\n", index(Unit{})])
+    case (text, False{}):
+      text ++ "\n"
+
 # the excerpts; when the run is not whole, also where all the readers named
-# were written, and their INDEX.md
+# were written, and their INDEX.md, or why they were not
 def Ask.text(
   whole: Bool,
   +xs: List<&2, E.Ex>,
@@ -1259,8 +1336,8 @@ def Ask.text(
       IO.pure(String, E.Excerpt.render(xs))
     case False{}:
       do IO<String>:
-        more : String <- Ask.spill(Ask.some(xs), all, pages)
-        return String.concat([E.Excerpt.render(xs), more, "\n\n", Ask.index(all, pages)])
+        got : Result<&2, &2, String, String> <- Ask.spill(Ask.some(xs), all, pages)
+        return E.Excerpt.render(xs) ++ Ask.where(Ask.line(Ask.some(xs), got), _u => Ask.index(all, pages))
 
 # a run delivered as text: the excerpts (or where they were written), a
 # blank line and the footer

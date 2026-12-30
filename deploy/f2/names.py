@@ -8,7 +8,7 @@ with a book, the book's bytes; PLAIN with none). A change to any of them
 leaves the old files under names no reader says again. A word null's name
 also takes the tail's weights when a file of them is given (TAIL_ID): a
 null is a tail pass's score, a state is not."""
-import hashlib, os, struct
+import hashlib, os, stat, struct
 import store
 
 DIR = os.environ.get("F2_MODEL") or os.environ.get("QWEN_DIR") or store.HOME + "/f2/qwen08"
@@ -19,8 +19,13 @@ WN_DIR = os.environ.get("F2_WORDNULLS") or STATES_DIR
 
 def book_id(path):
     """the first twelve hex digits of the SHA-1 of the book kept at path, or
-    None when there is no file"""
-    if not os.path.isfile(path) or not os.path.getsize(path):
+    None when there is no file. One that is there and can't be read is an
+    error: taken for none, every file would get a stranger's name"""
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if not stat.S_ISREG(st.st_mode) or not st.st_size:
         return None
     return hashlib.sha1(open(path, "rb").read()).hexdigest()[:12]
 

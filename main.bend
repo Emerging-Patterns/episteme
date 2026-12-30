@@ -29,7 +29,8 @@
 # that names a run file (`Cli.run`, laws/ShowReadsRunFiles.bend) is read
 # first: `episteme show runs/<run>/<file>` prints the file at that path under
 # `Store.home()`, a file `ask` wrote there, or refuses with `no run file
-# <arg>` when it cannot be read. That no link under `runs/` leads out of it
+# <arg>` when there is none (`Missing.read`), and with the path and the
+# reason when it cannot be read. That no link under `runs/` leads out of it
 # is assumed: episteme makes none.
 #
 # Why it is trusted: They read the store and run `git`, which no law reaches.
@@ -46,13 +47,32 @@
 # `sources` run `show.text` and `sources.text`, the functions their commands
 # print, what those put on stderr after it. A refusal the command would stop with (no
 # filter, no question, a malformed since, nothing packed, no healthy
-# reader, no such record) is a tool result with isError, and the server goes
-# on; a show without an id is refused as invalid params. A store too broken
-# to read (Store.die) still stops the process.
+# reader, no such record) is a tool result with isError; a show without an id
+# is refused as invalid params.
 #
-# Why it is trusted: It is ezmcp's transport over the same IO as the
-# commands; `tests/serve.sh` checks every tool, each refusal, both filter
-# shapes and the server answering after a refused ask.
+# Each call runs in a process of its own, for a Bend process gets slower with
+# all it has allocated: one server had its 40th question take three times as
+# long as its first. The process is this program, run with Base's
+# `Process.run` as `serve-call <tool> -` (laws/ServeCallIsNoCommand.bend) in
+# the environment and the working directory of the server, the call's
+# arguments as JSON on its standard input, which ezjson reads back as they
+# were (its guarantee). The server answers what it says
+# (laws/CallAnswersAsItsProcess.bend) and does nothing else for a call, so
+# calls run beside each other, and one that crashes, is killed for the memory
+# it takes or stops at a store it cannot read (`Store.die`) is refused alone.
+# The connection of a caller stays open meanwhile, and one that has gone away
+# leaves what it always did, the question's telemetry line and run files.
+# Which file to run is settled once, before the server listens: the first of
+# `Call.paths` (laws/ServeRunsOneProgram.bend) that `serve-call ready` finds
+# to be episteme of the same version, or `serve` stops with exit 1. A file
+# replaced later is run as it then is. Options of Bend's runtime given to
+# `serve` (`+RTS`) are not passed on.
+#
+# Why it is trusted: It is ezmcp's transport and Base's processes over the
+# same IO as the commands; `tests/serve.sh` checks every tool, each refusal,
+# both filter shapes and the server answering after a refused ask, a call
+# whose process is killed, one held up beside another, and a server started
+# by its name alone.
 import Base
 import ./src/para.bend as P
 import ./src/record.bend as R
@@ -60,6 +80,7 @@ import ./src/shard.bend as S
 import ./src/excerpt.bend as E
 import ./src/live.bend as L
 import ./src/ids.bend as I
+import ./src/missing.bend as M
 import ./src/packed.bend as K
 import ./src/store.bend as St
 import ./src/ingest.bend as In
@@ -69,6 +90,7 @@ import ./src/ask.bend as A
 import ./src/gold.bend as G
 import ./src/eval.bend as Ev
 import ./src/tool.bend as T
+import ./src/call.bend as C
 import ./src/cli.bend as Cl
 import ezjson@1.6.0.0/main.bend as Json
 import ezjson@1.6.0.0/src/value.bend as Value
@@ -355,20 +377,27 @@ def show.want(wants: List<&2, Cl.Want>, +arg: String) -> IO(Result<&2, &2, Strin
 def show.record(+arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
   show.want(Cl.Cli.wants(arg), arg)
 
-# a run file's text, or the refusal when it was not read
-def show.ran(res: Result<&1, &1, U32 & String, String>, arg: String) -> Result<&2, &2, String, Cl.Shown>:
+# a run file's text, or the refusal: that there is none of that name, or why
+# the one there could not be read (laws/UnreadableIsNotMissing.bend)
+def show.ran(
+  res: Result<&1, &1, U32 & String, Maybe<&1, String>>,
+  path: String,
+  arg: String
+) -> Result<&2, &2, String, Cl.Shown>:
   match res:
-    case Fail{_why}:
+    case Fail{(code, why)}:
+      Fail{Sys.err.os(code, why, path)}
+    case Done{None{}}:
       Fail{"no run file " ++ arg}
-    case Done{text}:
+    case Done{Some{text}}:
       Done{Cl.Shown{text, ""}}
 
 # the run file at a path under the home
 def show.run(path: String, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
   do IO<Result<&2, &2, String, Cl.Shown>>:
-    full : String <- St.Store.path(path)
+    +full : String <- St.Store.path(path)
     res : Result<&1, &1, U32 & String, String> <- Sys.file.read(full)
-    return show.ran(res, arg)
+    return show.ran(M.Missing.read(String, res), full, arg)
 
 # the run file the argument names, else the record
 def show.pick(got: Maybe<&2, String>, +arg: String) -> IO(Result<&2, &2, String, Cl.Shown>):
@@ -441,6 +470,63 @@ def serve.srv() -> Server.Server:
       "List each source with its records, paragraphs and shards.",
       Cl.Cli.schema([], []))])
 
+# an ask call: refused as its arguments read, else answered
+def tool.ask(query: Result<&2, &2, String, T.Query>) -> IO(Result<&2, &2, String, String>):
+  match query:
+    case Fail{why}:
+      IO.pure(Result<&2, &2, String, String>, Fail{why})
+    case Done{T.Query{filter, since, who, question, depth}}:
+      A.Ask.answer(filter, since, who, question, depth)
+
+# a show or the sources as one text: the output, then what goes to stderr
+def tool.shown(res: Result<&2, &2, String, Cl.Shown>) -> Result<&2, &2, String, String>:
+  match res:
+    case Fail{why}:
+      Fail{why}
+    case Done{Cl.Shown{+out, +err}}:
+      Done{Bool.pick(String, String.is_empty(err), out, out ++ "\n" ++ err)}
+
+# a tool call by name; ezmcp calls only the tools the table names
+def tool.if(ask: Bool, shw: Bool, +args: Value.Json) -> IO(Result<&2, &2, String, String>):
+  match ask shw:
+    case True{} _:
+      do IO<Result<&2, &2, String, String>>:
+        refs : List<&2, F.Refusal> <- St.Store.refusals()
+        tool.ask(T.Tool.ask(refs, args))
+    case False{} True{}:
+      do IO<Result<&2, &2, String, String>>:
+        +id : String = Maybe.default(&2, String, Json.as_str(Json.get(args, "id")), "")
+        res : Result<&2, &2, String, Cl.Shown> <- show.text(id)
+        return tool.shown(res)
+    case False{} False{}:
+      do IO<Result<&2, &2, String, String>>:
+        res : Result<&2, &2, String, Cl.Shown> <- sources.text()
+        return tool.shown(res)
+
+# end the process of a call: its text on stdout, and its status
+def called.end(said: U32 & String) -> IO(Unit):
+  (code, text) = said
+  do IO<Unit>:
+    IO.write(text)
+    IO.exit(code)
+
+# the arguments of a call, or stop
+def called.args(got: Maybe<&2, Value.Json>) -> IO(Value.Json):
+  match got:
+    case None{}:
+      St.Store.die(Value.Json, "a tool call's arguments are one JSON value")
+    case Some{val}:
+      IO.pure(Value.Json, val)
+
+# the process of one tool call: its arguments from stdin, its answer or
+# refusal to stdout
+def called(+name: String) -> IO(Unit):  # noqa: L001 IO: the process of one tool call
+  do IO<Unit>:
+    text : String <- St.Store.input("/dev/stdin")
+    args : Value.Json <- called.args(Json.parse(text))
+    res : Result<&2, &2, String, String> <- tool.if(String.eq(name, "ask"), String.eq(name, "show"), args)
+    called.end(C.Call.said(res))
+
 # a text or the refusal, as a tool result
 def serve.result(res: Result<&2, &2, String, String>) -> Rpc.Out:
   match res:
@@ -449,66 +535,92 @@ def serve.result(res: Result<&2, &2, String, String>) -> Rpc.Out:
     case Done{text}:
       Mcp.ok(Mcp.result.text(text))
 
-# an ask call: refused as its arguments read, else answered
-def serve.ask(query: Result<&2, &2, String, T.Query>) -> IO(Rpc.Out):
-  match query:
-    case Fail{why}:
-      IO.pure(Rpc.Out, Mcp.ok(Mcp.result.error(why)))
-    case Done{T.Query{filter, since, who, question, depth}}:
+# a call as it was heard, once what goes to stderr is there
+def serve.heard(heard: C.Heard) -> IO(Rpc.Out):
+  match heard:
+    case C.Heard{res, err}:
       do IO<Rpc.Out>:
-        res : Result<&2, &2, String, String> <- A.Ask.answer(filter, since, who, question, depth)
+        show.err(String.trim_end(err))
         return serve.result(res)
 
-# a show or the sources as one text: the output, then what goes to stderr
-def serve.shown(res: Result<&2, &2, String, Cl.Shown>) -> Rpc.Out:
-  match res:
-    case Fail{why}:
-      Mcp.ok(Mcp.result.error(why))
-    case Done{Cl.Shown{+out, +err}}:
-      Mcp.ok(Mcp.result.text(Bool.pick(String, String.is_empty(err), out, out ++ "\n" ++ err)))
+# words as Process.run takes them
+def serve.words(xs: List<&2, String>) -> List<String>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{word, rest}:
+      word <> serve.words(rest)
 
-# a show call: refused without an id
-def serve.show(id: Maybe<&2, String>) -> IO(Rpc.Out):
-  match id:
-    case None{}:
-      IO.pure(Rpc.Out, Mcp.refuse.params("show needs an id"))
-    case Some{+id}:
-      do IO<Rpc.Out>:
-        res : Result<&2, &2, String, Cl.Shown> <- show.text(id)
-        return serve.shown(res)
-
-# a sources call
-def serve.sources() -> IO(Rpc.Out):
+# a tool call in a process of its own, which is self with the words of a
+# call; one of 49 days is given up
+def serve.process(self: String, name: String, args: Value.Json) -> IO(Rpc.Out):
   do IO<Rpc.Out>:
-    res : Result<&2, &2, String, Cl.Shown> <- sources.text()
-    return serve.shown(res)
+    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run(self,
+      serve.words(C.Call.argv(name)), Json.print(args), C.Call.room(), 4294967295)
+    serve.heard(C.Call.heard(res))
 
-# a tool call by name; ezmcp calls only the tools the table names
-def serve.tool.if(ask: Bool, shw: Bool, +args: Value.Json) -> IO(Rpc.Out):
-  match ask shw:
-    case True{} _:
-      do IO<Rpc.Out>:
-        refs : List<&2, F.Refusal> <- St.Store.refusals()
-        serve.ask(T.Tool.ask(refs, args))
-    case False{} True{}:
-      serve.show(Json.as_str(Json.get(args, "id")))
-    case False{} False{}:
-      serve.sources()
+# a tool call, given whether it lacks what its tool cannot do without
+def serve.if(lacks: Bool, self: String, name: String, args: Value.Json) -> IO(Rpc.Out):
+  match lacks:
+    case True{}:
+      IO.pure(Rpc.Out, Mcp.refuse.params("show needs an id"))
+    case False{}:
+      serve.process(self, name, args)
 
-# a tool call by its name
-def serve.named(+name: String, args: Value.Json) -> IO(Rpc.Out):
-  serve.tool.if(String.eq(name, "ask"), String.eq(name, "show"), args)
+# a tool call by its name: a show without an id is refused
+def serve.named(self: String, +name: String, +args: Value.Json) -> IO(Rpc.Out):
+  serve.if(Bool.and(String.eq(name, "show"), Maybe.is_none(&2, String, Json.as_str(Json.get(args, "id")))), self, name, args)
 
 # the runner: one tool call
-def serve.run(name: String, args: Value.Json) -> IO(Rpc.Out):
-  serve.named(name, args)
+def serve.run(self: String, name: String, args: Value.Json) -> IO(Rpc.Out):
+  serve.named(self, name, args)
+
+# the path asked last, once it has answered as this episteme does; else the
+# first of the rest that does, or stop
+def serve.first(rest: List<&2, String>, last: String, own: Bool, +name: String) -> IO(String):
+  match rest own:
+    case _ True{}:
+      IO.pure(String, last)
+    case Nil{} False{}:
+      St.Store.die(String, "serve runs itself anew for each call, and no episteme of this version answers at "
+        ++ name ++ ": start it by its path")
+    case Con{+path, more} False{}:
+      do IO<String>:
+        res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run(path,
+          serve.words(C.Call.asks()), "", 65536, 60000)
+        serve.first(more, path, C.Call.own(res, Cl.Cli.version()), name)
+
+# the text a command printed, or none
+def serve.printed(res: Result<&1, &1, U32 & String, U32 & (String & String)>) -> String:
+  match res:
+    case Fail{_why}:
+      ""
+    case Done{(_code, (out, _err))}:
+      Maybe.default(&2, String, List.head(&2, String, String.lines(out)), "")
+
+# this program's path, from the name it was started by
+def serve.self(+name: String) -> IO(String):
+  do IO<String>:
+    cwd : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("/bin/sh", ["-c", "pwd"], "", 65536, 10000)
+    dirs : String <- Sys.env.or("PATH", "")
+    serve.first(C.Call.paths(serve.printed(cwd), dirs, name), "", False{}, name)
+
+# the name this program was started by
+def serve.name(words: List<String>) -> String:
+  match words:
+    case Nil{}:
+      ""
+    case Con{name, _rest}:
+      name
 
 # serve the tools as MCP over streamable HTTP at /mcp on host:port until the
 # process stops (4294967295 connections), each connection on its own fork
 def serve(+host: String, +port: U32) -> IO(Unit):  # noqa: L001 IO: serves MCP over HTTP until the process stops
   do IO<Unit>:
+    words : List<String> <- IO.args()
+    self : String <- serve.self(serve.name(words))
     IO.print_err("episteme: serving MCP at http://" ++ host ++ ":" ++ U32.show(port) ++ "/mcp")
-    Mcp.http.serve(~serve.run, ~serve.srv(), ~"/mcp", ~[], host, port, 4294967295)
+    Mcp.http.serve_with(~String, ~serve.run, ~serve.srv(), ~"/mcp", ~[], self, (host, port), 4294967295, 0)
 
 # store the records input, when there is one; a bare ingest only catches
 # the shards up with the log
@@ -669,8 +781,21 @@ def run(got: Result<&2, &2, Shake.ParseErr, Shake.Matched>) -> IO(Unit):  # noqa
     case Done{+found}:
       run.matched(Shake.sub_name(found), found)
 
+# run what the words after the program's name want: the process of a tool
+# call, or a command
+def main.of(want: C.Want, words: List<&2, String>) -> IO(Unit):
+  match want:
+    case C.Usual{}:
+      run(Shake.parse(Cl.Cli.spec(), words))
+    case C.Probe{}:
+      IO.write(C.Call.ready(Cl.Cli.version()))
+    case C.Called{name}:
+      called(name)
+    case C.Stray{}:
+      IO.die(Unit, 2, "episteme: serve-call is how `episteme serve` runs a tool call, and not for people: use `episteme ask` or `episteme show`")
+
 # the entry point
 def main() -> IO(Unit):  # noqa: L001 IO entry point
   do IO<Unit>:
-    av : List<&2, String> <- Shake.argv()
-    run(Shake.parse(Cl.Cli.spec(), av))
+    +av : List<&2, String> <- Shake.argv()
+    main.of(C.Call.want(av), av)

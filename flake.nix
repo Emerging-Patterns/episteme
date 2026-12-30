@@ -63,6 +63,13 @@
               python3 ${self}/tests/kept.py
               echo ok > $out
             '';
+            # the scores the reader keeps across a restart, when their file
+            # or a shard's can't be read
+            scores = nixpkgs.legacyPackages.${system}.runCommand "scores"
+              { nativeBuildInputs = with nixpkgs.legacyPackages.${system}; [ python3 ]; } ''
+              python3 ${self}/tests/scores.py
+              echo ok > $out
+            '';
           } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
             # the F2 reader with no card, built as its users build it, over a
             # model of the right size and weights of no meaning

@@ -301,54 +301,84 @@ def Store.save.in(+dir: String, +name: String, +text: String) -> IO(Unit):
     res : Result<&1, &1, U32 & String, Unit> <- Sys.file.save(dir ++ "/" ++ name, text)
     Store.save.again(res, dir, name, text)
 
-# write a file that nothing reads before this command names it, or stop: no
-# temporary file, no flush and no rename. A run's files lie in a directory
+# what writing the file at path came to: nothing, or why it was not written
+def Store.wrote(res: Result<&1, &1, U32 & String, Unit>, path: String) -> Result<&2, &2, String, Unit>:
+  match res:
+    case Fail{(code, why)}:
+      Fail{Sys.err.os(code, why, path)}
+    case Done{_u}:
+      Done{Unit{}}
+
+# write a file that nothing reads before this command names it, or say why
+# not: no temporary file, no flush and no rename. A run's files lie in a directory
 # the run alone made and are named only once all are written, so no reader
 # sees one half written, and a run cut short leaves a directory nothing
 # names; saved as the store's own files are, each cost a flush to the disk,
 # a second and more of a question that writes thirty
-def Store.put(+path: String, text: String) -> IO(Unit):
-  do IO<Unit>:
+def Store.put(+path: String, text: String) -> IO(Result<&2, &2, String, Unit>):
+  do IO<Result<&2, &2, String, Unit>>:
     res : Result<&1, &1, U32 & String, Unit> <- Sys.file.write(path, text)
-    Store.saved(res, path)
+    return Store.wrote(res, path)
 
 # the exit code of an ingest refused because another holds the lock:
 # EX_TEMPFAIL, so a caller can tell it from a failure and try again
 def Store.busy() -> U32:
   75
 
-# nothing when ok, else refuse with exit 75 naming the lock, leaving it in
-# place for its holder
-def Store.taken(ok: Bool, path: String) -> IO(Unit):
-  match ok:
-    case True{}:
-      IO.pure(Unit, Unit{})
-    case False{}:
+# the end of a run that could not make the lock: refused with exit 75, the
+# lock named and left for its holder, when there is one; else what follows
+def Store.taken(why: Maybe<&2, String>, path: String, next: String -> IO(Unit)) -> IO(Unit):
+  match why:
+    case None{}:
       do IO<Unit>:
         IO.print_err("episteme: " ++ path ++ " exists: another ingest is running; if none is, remove it by hand")
         IO.exit(Store.busy())
+    case Some{why}:
+      next(why)
 
-# nothing when the lock was taken, else refuse with exit 75 naming the lock,
-# leaving it in place
-def Store.locked(
-  res: Result<&1, &1, U32 & String, U32 & (String & String)>,
-  +path: String
-) -> IO(Unit):
-  match res:
-    case Fail{_err}:
-      Store.taken(False{}, path)
-    case Done{(code, _out)}:
-      Store.taken(U32.is_eq(code, 0), path)
+# nothing when the lock was made; else whether another run has it is asked
+# of the directory itself (laws/OnlyWhatIsThereIsTaken.bend)
+def Store.locked(made: Result<&2, &2, String, Unit>, +path: String, next: String -> IO(Unit)) -> IO(Unit):
+  match made:
+    case Done{_u}:
+      IO.pure(Unit, Unit{})
+    case Fail{+why}:
+      do IO<Unit>:
+        there : Result<&1, &1, U32 & String, List<&2, String>> <- Sys.dir.list(path)
+        Store.taken(M.Missing.taken(there, why), path, next)
+
+# stop a run that has not taken the lock: unlike Store.die it removes none,
+# which would be another ingest's
+def Store.lock.none(why: String) -> IO(Unit):
+  IO.die(Unit, 1, "episteme: " ++ why)
+
+# make the lock at path, tried again while it could not be made and is not
+# there, as when its holder ended between the two looks; after the last try
+# stop with the reason
+def Store.lock.go(tries: Nat, +path: String, why: String) -> IO(Unit):
+  match tries:
+    case 0n:
+      Store.lock.none(why)
+    case 1n+more:
+      do IO<Unit>:
+        res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mkdir", ["--", path], "", 65536, 60000)
+        Store.locked(M.Missing.made(res), path, why => Store.lock.go(more, path, why))
+
+# make the lock at path in a directory that was made, or stop
+def Store.lock.in(home: Result<&2, &2, String, Unit>, path: String) -> IO(Unit):
+  match home:
+    case Done{_u}:
+      Store.lock.go(3n, path, "")
+    case Fail{why}:
+      Store.lock.none(why)
 
 # take the lock an ingest holds while it writes the log and the shards:
 # <home>/lock, made with mkdir without -p, so it fails when the lock exists
 def Store.lock() -> IO(Unit):
   do IO<Unit>:
     +home : String <- Store.home()
-    Store.mkdir(home)
-    +path : String = home ++ "/lock"
-    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mkdir", ["--", path], "", 65536, 60000)
-    Store.locked(res, path)
+    res : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run("mkdir", ["-p", home], "", 65536, 60000)
+    Store.lock.in(M.Missing.made(res), home ++ "/lock")
 
 # a field's value, or stop naming the field
 def Store.need(-A: Data, got: Maybe<&2, A>, field: String) -> IO(A):

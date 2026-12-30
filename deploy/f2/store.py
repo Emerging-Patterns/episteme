@@ -119,10 +119,11 @@ class Store:
         return None
 
     def at(self, path):
-        """the shard in the file at path, None when there is no such file"""
+        """the shard in the file at path, None when there is no such file;
+        OSError when it is there and can't be read"""
         try:
             st = os.stat(path)
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
             return None
         stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
         if self.kept.get(path, (None,))[0] != stamp:

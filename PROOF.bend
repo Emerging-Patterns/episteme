@@ -2,12 +2,14 @@
 # `bend PROOF.bend` prints exactly `ALL PROOFS CHECK` as its first line.
 import Base
 import ./LAWS.bend as Laws
+import ./proofs/AnswerOutlivesItsRunFiles.bend as PAnswerOutlivesItsRunFiles
 import ./proofs/AskingsArePassedOver.bend as PAskingsArePassedOver
 import ./proofs/AuthorKeepsNamedAuthors.bend as PAuthorKeepsNamedAuthors
 import ./proofs/BareDotIsNoSource.bend as PBareDotIsNoSource
 import ./proofs/BestRankedArePrinted.bend as PBestRankedArePrinted
 import ./proofs/BlankLinesSeparateParagraphs.bend as PBlankLinesSeparateParagraphs
 import ./proofs/BookPacksIntoShards.bend as PBookPacksIntoShards
+import ./proofs/CallAnswersAsItsProcess.bend as PCallAnswersAsItsProcess
 import ./proofs/ChangedRecordKeepsItsPlace.bend as PChangedRecordKeepsItsPlace
 import ./proofs/ChatSourceDirName.bend as PChatSourceDirName
 import ./proofs/CliNamesItsCommands.bend as PCliNamesItsCommands
@@ -56,6 +58,7 @@ import ./proofs/NoSinceChangesNothing.bend as PNoSinceChangesNothing
 import ./proofs/NoticeAnswerTellsReads.bend as PNoticeAnswerTellsReads
 import ./proofs/NumberIdsFail.bend as PNumberIdsFail
 import ./proofs/OnlyTheLastShardIsOpen.bend as POnlyTheLastShardIsOpen
+import ./proofs/OnlyWhatIsThereIsTaken.bend as POnlyWhatIsThereIsTaken
 import ./proofs/OrderedTakesFirstRead.bend as POrderedTakesFirstRead
 import ./proofs/OtherSourceNotRecalled.bend as POtherSourceNotRecalled
 import ./proofs/OverlapIsRecalled.bend as POverlapIsRecalled
@@ -83,6 +86,8 @@ import ./proofs/ResolveCountsUnknownLabels.bend as PResolveCountsUnknownLabels
 import ./proofs/ResolveKeepsNamedParagraphs.bend as PResolveKeepsNamedParagraphs
 import ./proofs/SchemaAdmitsShardLabels.bend as PSchemaAdmitsShardLabels
 import ./proofs/ScoreHitsCountsOverlaps.bend as PScoreHitsCountsOverlaps
+import ./proofs/ServeCallIsNoCommand.bend as PServeCallIsNoCommand
+import ./proofs/ServeRunsOneProgram.bend as PServeRunsOneProgram
 import ./proofs/ShardHoldsOneSource.bend as PShardHoldsOneSource
 import ./proofs/ShardJsonRefusesBadRange.bend as PShardJsonRefusesBadRange
 import ./proofs/ShardJsonRefusesEmptyRecord.bend as PShardJsonRefusesEmptyRecord

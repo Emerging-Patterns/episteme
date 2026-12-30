@@ -125,7 +125,13 @@ scores apart, its null being another (see wordnulls). The server writes them
 to F2_SCORES when it is told to stop and every ten minutes they have changed,
 and reads them at its start, so a restart does not cost each standing
 question a cold read of every state; a file by another model, other nulls
-or another version of this code is left unread.
+or another version of this code is left unread. A file that is there and
+can't be read (a permission, a disk's error, no file handle left) is not
+written over: it is most likely whole, and readable again soon. The reader
+says so, serves without it and tries again before each write, of which there
+is none until it is read; its scores then join those made meanwhile. One that
+is read and isn't whole will not get better: it is moved to F2_SCORES with
+.damaged after it, and the scores are written anew.
 
 The same file says which shards were asked about last, whatever made it.
 A reader that starts reads their states back from disk into RAM, the last
@@ -782,6 +788,7 @@ def scored(states, qs):
 
 SCORES = collections.OrderedDict()  # (shard key, question, whether the run had other shards) -> its paragraphs' attention scores
 CHANGED = [False]  # whether SCORES holds a score its file lacks
+RECALLED = [False]  # whether the scores its file held at the start are in SCORES, or can't be: until then it is not written over
 KEEPING = threading.Lock()  # one writer of the scores' file at a time
 
 
@@ -813,68 +820,86 @@ def keep(path):
     the next start to read (rewarm_texts), those of the file before ours
     first"""
     with KEEPING:
+        if not RECALLED[0]:
+            recall(path)
+        prior, before = lately(path)
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with META:
             items, CHANGED[0], files = list(SCORES.items()), False, list(STORE.kept)
         if not items:
             return
-        prior, before = lately(path)
         have = {k[0] for k, _ in items}
         shards = [k for k in prior if k not in have][:store.KEPT][::-1]
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         keys = [k for k, _ in items]
         lens = [len(v) for _, v in items]
         now = set(files)
         files = ([f for f in reversed(before) if f not in now] + files)[-store.KEPT:]
         said = json.dumps({"by": made_by(), "keys": keys, "lens": lens, "shards": shards, "files": files}).encode()
         body = b"".join(v.tobytes() for _, v in items)
-        write(KEPT + struct.pack("<Q", len(said)) + said + body, path)
+        try:
+            write(KEPT + struct.pack("<Q", len(said)) + said + body, path)
+        except OSError:
+            CHANGED[0] = True  # the next time then
+            raise
 
 
 def kept_scores(path):
-    """what keep wrote at path: what it said, and the scores end to end"""
-    raw = open(path, "rb").read()
+    """what keep wrote at path: what it said, and the scores end to end;
+    None when no file is there, or an empty one. OSError when it can't be
+    read, ValueError when it is not whole"""
+    try:
+        raw = open(path, "rb").read()
+    except FileNotFoundError:
+        return None
+    if not raw:
+        return None
     if raw[:8] != KEPT:
         raise ValueError("not a file of kept scores")
-    n = struct.unpack_from("<Q", raw, 8)[0]
-    return json.loads(raw[16:16 + n]), array.array("f", raw[16 + n:])
+    try:
+        n = struct.unpack_from("<Q", raw, 8)[0]
+        said, flat = json.loads(raw[16:16 + n]), array.array("f", raw[16 + n:])
+        if not len(said["keys"]) == len(said["lens"]) or sum(said["lens"]) != len(flat):  # a question it has the end of would be ranked by the wrong scores
+            raise ValueError("cut short")
+    except (struct.error, LookupError, TypeError) as e:
+        raise ValueError("not whole: %r" % e) from e
+    return said, flat
 
 
 def recall(path):
-    """the scores kept at path taken into SCORES; how many. A file that is
-    missing, empty, unreadable or not made by this model, these nulls and
-    this code gives none"""
-    if not kept(path):
-        return 0
+    """the scores kept at path taken into SCORES, as asked before those that
+    are there; how many it holds then. A file that is missing, empty, or not
+    made by this model, these nulls and this code gives none, and neither
+    does one that is not whole, which is moved aside. OSError when it can't
+    be read"""
     try:
-        d, flat = kept_scores(path)
-        if d["by"] != made_by():
-            return 0
-        at, got = 0, []
-        for k, n in zip(d["keys"], d["lens"]):
-            got.append((tuple(k), flat[at:at + n]))
-            at += n
-        if at != len(flat):  # cut short: a question it has the end of would be ranked by the wrong scores
-            return 0
-    except Exception:
-        return 0
+        said, flat = kept_scores(path) or ({}, None)
+    except ValueError as e:
+        os.replace(path, path + ".damaged")
+        print("the kept scores are none (%s): %s is now %s.damaged" % (e, path, path), flush=True)
+        said = {}
     with META:
-        for k, v in got[-SCORES_MAX:] if SCORES_MAX > 0 else []:
-            SCORES[k] = v
+        if said.get("by") == made_by():
+            at = len(flat)
+            for k, n in zip(reversed(said["keys"]), reversed(said["lens"])):
+                at -= n
+                if tuple(k) not in SCORES and len(SCORES) < SCORES_MAX:
+                    SCORES[tuple(k)] = flat[at:at + n]
+                    SCORES.move_to_end(tuple(k), last=False)
+        RECALLED[0] = True
         return len(SCORES)
 
 
 def lately(path):
     """the keys of the shards the scores kept at path are of, and the files
     of the shards read last, both the last asked first and each once; none
-    when the file is missing or unreadable. Unlike recall it takes a file
-    made by any model, nulls or code: a shard's key is its text's"""
-    if not kept(path):
-        return [], []
+    when the file is missing or not whole. Unlike recall it takes a file
+    made by any model, nulls or code: a shard's key is its text's. OSError
+    when it can't be read"""
     try:
-        said = kept_scores(path)[0]
-        shards = said.get("shards", []) + [k[0] for k in said["keys"]]
+        said = (kept_scores(path) or ({},))[0]
+        shards = said.get("shards", []) + [k[0] for k in said.get("keys", [])]
         return list(dict.fromkeys(reversed(shards))), said.get("files", [])[::-1]
-    except Exception:
+    except ValueError:
         return [], []
 
 
@@ -936,7 +961,10 @@ def rewarm(keys):
 
 def rewarming(path):
     t0 = time.time()
-    keys, files = lately(path)
+    try:
+        keys, files = lately(path)
+    except OSError as e:
+        return print("no states are read back: %s" % e, flush=True)
     n = rewarm_texts(files)
     if n:
         print("read back %d texts in %.1f s" % (n, time.time() - t0), flush=True)
@@ -947,14 +975,18 @@ def rewarming(path):
 
 
 def keeper(path, every=600):
-    """the scores written every `every` seconds they have changed"""
+    """the scores written every `every` seconds they have changed; why not, when that is new"""
+    last = None
     while True:
         time.sleep(every)
         if CHANGED[0]:
             try:
                 keep(path)
-            except OSError:
-                pass
+                last = None
+            except OSError as e:
+                if str(e) != last:
+                    last = str(e)
+                    print("the scores are not kept: %s" % e, flush=True)
 
 
 def stop(*_):
@@ -962,6 +994,8 @@ def stop(*_):
     try:
         if CHANGED[0]:
             keep(SCORES_PATH)
+    except OSError as e:
+        print("the scores are not kept: %s" % e, flush=True)
     finally:
         os._exit(0)
 
@@ -1337,7 +1371,7 @@ def held(source, n):
     Unfit when its file does not read, with the shard's name"""
     try:
         return STORE.shard(source, n)
-    except (ValueError, LookupError, TypeError) as e:
+    except (OSError, ValueError, LookupError, TypeError) as e:
         raise Unfit("shard %d of %s does not read: %r" % (n, source, e)) from e
 
 
@@ -1481,12 +1515,15 @@ if __name__ == "__main__":
     HIGH = memory_high()
     RAM_BYTES = under(RAM_BYTES, HIGH, HEADROOM)
     warm()
-    had = recall(SCORES_PATH)
+    try:
+        had = "%d kept scores" % recall(SCORES_PATH)
+    except OSError as e:
+        had = "no kept scores (%s; none are written until it is read)" % e
     threading.Thread(target=keeper, args=(SCORES_PATH,), daemon=True).start()
     if WARM and RAM_BYTES > 0:
         threading.Thread(target=rewarming, args=(SCORES_PATH,), daemon=True).start()
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    print("f2 reader on 127.0.0.1:%d, RAM tier %.1f GB, %d kept scores, tail passes by %s%s" % (
+    print("f2 reader on 127.0.0.1:%d, RAM tier %.1f GB, %s, tail passes by %s%s" % (
         PORT, RAM_BYTES / 1e9, had, model.by(), ", the tail's weights %s" % names.TAIL_ID if names.TAIL_ID else ""), flush=True)
     Server(("127.0.0.1", PORT), Handler).serve_forever()
