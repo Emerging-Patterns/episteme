@@ -6,11 +6,12 @@ means nothing and is the same every time. Two shards' scores have to be
 those written down here, which a card gives too (F2_DEVICE=cuda), and nearly
 the same with their states coded by a book. A kept state has to answer as the
 reading that made it did, and without a card a question that finds shards
-nobody has read has to be answered at once by their words, say how many, and
-have them read afterwards, by calls that give way to the next question. A
-question has its answer when its time is up, whatever a pass does. And a
-reader that stands in for another has to refuse and to rest while that one
-answers, and to use the scores that one kept without touching their file.
+nobody has read has to be answered at once by their words and by one small
+shard made of their likeliest paragraphs, say how many, and have them read
+afterwards, by calls that give way to the next question. A question has its
+answer when its time is up, whatever a pass does. And a reader that stands in
+for another has to refuse and to rest while that one answers, and to use the
+scores that one kept without touching their file.
 usage: reader.py"""
 import array, ctypes, http.server, json, os, random, socket, statistics, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
@@ -242,10 +243,24 @@ with Reader() as r:
     if os.environ["F2_DEVICE"] == "cuda":  # a card reads a shard in a second: the question has it read
         assert late["states"] == {"disk": MANY - 2, "prefill": 2}, late
         sys.exit(print("reader: ok, on a card"))
-    assert late["states"] == {"disk": MANY - 2, "late": 2} and "2 of the run's %d shards" % MANY in late["note"], "a question waited for shards nobody had read: %s" % late
+    assert late["states"] == {"disk": MANY - 2, "late": 2, "made": 2} and "2 of the run's %d shards" % MANY in late["note"], "a question waited for shards nobody had read: %s" % late
     whole = r.whole()
     assert whole["states"] == {"kept": MANY} and "note" not in whole, "the shards left were not read afterwards: %s" % whole
     assert whole["reads"] == first["reads"], "the whole answer is another one than when nothing was left"
+assert len([f for f in os.listdir(HOME + "/states") if not f.endswith(".wn.f2")]) == MANY, "the state of a shard made for a question was kept"
+
+# a shard made of all that is in the one nobody has read is that shard, and has to answer as it (less the same null: "N/A")
+os.remove(SCORED)
+with Reader(WORDNULLS="0") as r:
+    plain = r.run(QUESTION)
+    assert plain["states"] == {"disk": MANY}, plain
+os.remove(SCORED)
+os.remove(HOME + "/states/" + kept[0])
+with Reader(WORDNULLS="0") as r:
+    made = r.run(QUESTION)
+    assert made["states"] == {"disk": MANY - 1, "late": 1, "made": 1}, made
+    assert made["reads"] == plain["reads"], "a shard made for the question answers otherwise than the one it is made of"
+    r.whole()
 
 os.remove(SCORED)
 with Reader(WAIT_S="0.2") as r:  # its time is up in the midst of a pass, or before the first
@@ -297,7 +312,7 @@ with Reader(F2_FIRST="http://127.0.0.1:%d/" % up.server_port, RAM_GB="1", WARM="
     up.shutdown()
     up.server_close()
     theirs = r.run(QUESTION)
-    assert theirs["states"] == {"kept": MANY - 1, "late": 1} and theirs["reads"] != first["reads"], "the scores the other reader kept are not used: %s" % theirs
+    assert theirs["states"] == {"kept": MANY - 1, "late": 1, "made": 1} and theirs["reads"] != first["reads"], "the scores the other reader kept are not used: %s" % theirs
     up = first_up(up.server_port)
     assert r.refuses(), "it goes on beside the reader it stands in for"
     up.shutdown()

@@ -213,6 +213,11 @@ def opening(question):
     return tuple(tok.encode("<|im_start|>user\n" + ask_prefix(question) + question, add_special_tokens=False).ids)
 
 
+def count(text):
+    """how many tokens a text is"""
+    return len(tok.encode(text, add_special_tokens=False).ids)
+
+
 def tokens(question):
     """how many tokens of a question's tail a pass runs"""
     return len(opening(question))
