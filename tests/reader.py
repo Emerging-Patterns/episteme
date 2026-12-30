@@ -45,8 +45,32 @@ def scored():
     return [[list(model.scores(st, QUESTION)) for st in states], [list(row[1]) for row in beside]]
 
 
+def short():
+    """what a question gets, and what the shard it finds unread gets afterwards, while the limit of the process leaves no memory for a first reading, and while it leaves enough once what can be made again is given up"""
+    import f2serve as F
+    shard = F.parse("== long | 0 | f2 | w\n[p1] %s\n" % ("stone and water " * 200))
+    before = F.rss()["VmRSS"]
+    F.model.prefill(shard)
+    peak = next(int(line.split()[1]) / 1e6 for line in open("/proc/self/status") if line.startswith("VmHWM")) - before
+    assert peak < 1.2 * F.takes(shard) / 1e9, "a first reading takes %.2f GB, more than f2serve.takes says" % peak
+    F.limit = {"memory.high": None, "memory.max": 1e12}.get
+    assert 0.99e12 < F.to_spare() < 1e12, F.to_spare()
+    given_up = lambda: not F.STORE.kept and not F.LOTS and all(isinstance(run.shards, F.Again) for run in F.LEFT.values())
+    answers, passes, tail = [], [], F.model.tail
+    F.model.tail = lambda states, questions: passes.append(len(states)) or tail(states, questions)
+    for spare in lambda: 0, lambda: 1e12 * given_up():
+        F.to_spare = spare
+        F.FULL.clear()
+        for _ in range(2):
+            answers.append(F.notice(QUESTION, [{"source": "s", "n": i} for i in range(1, MANY + 1)])[1:])
+            while F.LEFT:
+                time.sleep(0.05)
+        assert len(answers) > 2 or max(passes) == 1, "a pass over %d shards where there is no memory for it" % max(passes)
+    return answers
+
+
 if len(sys.argv) > 1:  # this program again, over the store and the model it has made
-    print(json.dumps(scored()))
+    print(json.dumps({"scores": scored, "short": short}[sys.argv[1]]()))
     sys.exit()
 
 WORK = tempfile.TemporaryDirectory()
@@ -263,6 +287,14 @@ with Reader(WORDNULLS="0") as r:
     r.whole()
 
 os.remove(SCORED)
+os.remove(HOME + "/states/" + kept[0])
+told = subprocess.run([sys.executable, __file__, "short"], env=os.environ, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+assert not told.returncode, told.stderr
+none, again, some, whole = json.loads(told.stdout)
+assert none[0] == {"disk": MANY - 1, "late": 1} and again[0] == {"kept": MANY - 1, "words": 1}, "a shard there is no memory for is read, or promised: %s, %s" % (none[0], again[0])
+assert told.stderr.count("no room for a shard") == 1, told.stderr
+assert some[0] == {"kept": MANY - 1, "late": 1, "made": 1} and whole == [{"kept": MANY}, first["reads"]], "what can be made again is not given up for a first reading: %s, %s" % (some[0], whole)
+
 with Reader(WAIT_S="0.2") as r:  # its time is up in the midst of a pass, or before the first
     t = time.monotonic()
     late = r.run(QUESTION)
