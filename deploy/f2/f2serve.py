@@ -87,7 +87,9 @@ scores differ from a card's by a thousandth of their deviation at the median.
 It scores two to seven kept shards a second where a card is held
 up by the disk alone, so ENOUGH is 16 there: over 292 judged questions the
 likeliest 16 already held 261 of the 265 that a whole reading has among the
-first ten paragraphs, where the words alone held 208. A shard with no state
+first ten paragraphs, where the words alone held 208. WAIT_S is 10 there, and
+a pass that is not through by then is left as it stands: on a busy machine
+one now and then took ten times as long as the others. A shard with no state
 takes it half a minute: a question never waits for one (WAIT_S 0 apart), has
 it by its words, says so, and leaves it to catch_up, whose work is there done
 at a low priority and dropped, to be made again, as soon as a question comes.
@@ -246,7 +248,7 @@ memory is within MARGIN_GB of the limit, since what the process holds beyond
 the tier varies.
 
 env: EPISTEME_HOME, PORT (18112), F2_DEVICE (cuda, or cpu with no card), THREADS (without a card: a quarter of those there are),
-WARM (1), BUDGET (32000), SHARD_BUDGET (120), CACHE_GB (7; without a card 0), GIVE_GB (1), RETRY_S (600), WAIT_S (45), ENOUGH (96; without a card 16), RAM_GB (24; without a card 0), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8; without a card 4), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
+WARM (1), BUDGET (32000), SHARD_BUDGET (120), CACHE_GB (7; without a card 0), GIVE_GB (1), RETRY_S (600), WAIT_S (45; without a card 10), ENOUGH (96; without a card 16), RAM_GB (24; without a card 0), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8; without a card 4), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
 F2_STATES ($EPISTEME_HOME/f2/states), F2_SCORES ($EPISTEME_HOME/f2/scores.f2), F2_BOOK ($EPISTEME_HOME/f2/book.f2),
 F2_TAIL (none).
 
@@ -293,7 +295,7 @@ NULL = float(os.environ.get("NULL", "1.6"))
 NULL_SCALE = float(os.environ.get("NULL_SCALE", "1.0"))
 GIVE_BYTES = float(os.environ.get("GIVE_GB", "1")) * 1e9
 RETRY = float(os.environ.get("RETRY_S", "600"))
-WAIT = float(os.environ.get("WAIT_S", "45"))
+WAIT = float(os.environ.get("WAIT_S", "45" if CARD else "10"))
 SOON = 10  # seconds a run goes on for once it has read ENOUGH of the shards that were not in memory
 ENOUGH = int(os.environ.get("ENOUGH", "96" if CARD else "16"))
 BATCH = int(os.environ.get("BATCH", "8" if CARD else "4"))
@@ -1107,14 +1109,26 @@ class Run:
                 self.order = sorted(self.need, key=lambda k: (tier(k), place.get(k, -1)))
                 self.ahead = 0  # how far into order states have been staged
                 ASKING[self.serial] = self
+            limited = not CARD  # a pass on the processor is left when the run's time is up
+            if limited:
+                f2pass.give_way(until=self.until)
             while True:
                 with Turn():  # one pass: another run's pass may come between two of this one's
                     if self.late():
                         self.leave([k for k in self.order if k in self.need and not STATES.ready(k)])
+                        if limited:
+                            f2pass.give_way()
+                        limited = False
                     if not self.need:
                         break
-                    self.turn()
+                    try:
+                        self.turn()
+                    except RuntimeError:
+                        if not (limited and self.late()):
+                            raise
         finally:
+            if not CARD:
+                f2pass.give_way()
             with Turn():
                 ASKING.pop(self.serial, None)
                 for k in [k for k in STAGED if not any(k in r.need for r in ASKING.values())]:
@@ -1231,7 +1245,10 @@ class Run:
             if where == "prefill" and asked and WAIT > 0 and not CARD:  # the processor takes minutes to read a few: no question waits for one
                 self.leave([k])
                 continue
-            if batch and (where == "prefill" and WANT[0] > 1 or not STATES.ready(k) and (asked or CARD) and self.late()):
+            if asked and k in STAGED:
+                STAGED[k].wait(max(0.0, min(self.until - time.monotonic(), threading.TIMEOUT_MAX)))
+            late = not STATES.ready(k) and (asked or CARD) and self.late()
+            if batch and (where == "prefill" and WANT[0] > 1 or late) or late and asked:
                 break
             try:
                 state, null = STATES.get(k, self.shards[self.need[k][0]], later, STAGED.pop(k, None), self.serial if asked else None, self.pool, among)

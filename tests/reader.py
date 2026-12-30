@@ -7,7 +7,8 @@ those written down here, which a card gives too (F2_DEVICE=cuda), and nearly
 the same with their states coded by a book. A kept state has to answer as the
 reading that made it did, and without a card a question that finds shards
 nobody has read has to be answered at once by their words, say how many, and
-have them read afterwards, by calls that give way to the next question.
+have them read afterwards, by calls that give way to the next question. A
+question has its answer when its time is up, whatever a pass does.
 usage: reader.py"""
 import array, ctypes, json, os, random, socket, struct, subprocess, sys, tempfile, time, urllib.request
 
@@ -30,6 +31,12 @@ def scored():
         except RuntimeError:
             busy[0] = 0
         assert bytes(model.prefill(shards[0])) == bytes(blobs[0]), "a reading made again is another"
+        f2pass.give_way(until=time.monotonic() + 0.05)
+        try:
+            model.prefill(shards[0])
+            sys.exit("a shard was read to its end though the time was up")
+        except RuntimeError:
+            f2pass.give_way()
     states = [model.unpack(blob) for blob in blobs]
     beside = model.tail(states, ["what is a fable?", QUESTION])
     return [[list(model.scores(st, QUESTION)) for st in states], [list(row[1]) for row in beside]]
@@ -156,6 +163,14 @@ class Reader:
     def run(self, question):
         return self.asked("/v1/episteme/run", {"question": question, "shards": [{"source": "s", "n": i} for i in range(1, MANY + 1)]})
 
+    def whole(self):
+        """the answer once what the question left is read"""
+        for _ in range(3000):
+            if not self.asked("/stats")["left"]:
+                return self.run(QUESTION)
+            time.sleep(0.1)
+        raise AssertionError("what was left is not read: " + self.said())
+
 
 model(HOME + "/model")
 shards(MANY)
@@ -191,11 +206,14 @@ with Reader() as r:
         assert late["states"] == {"disk": MANY - 2, "prefill": 2}, late
         sys.exit(print("reader: ok, on a card"))
     assert late["states"] == {"disk": MANY - 2, "late": 2} and "2 of the run's %d shards" % MANY in late["note"], "a question waited for shards nobody had read: %s" % late
-    for _ in range(3000):
-        if not r.asked("/stats")["left"]:
-            break
-        time.sleep(0.1)
-    whole = r.run(QUESTION)
+    whole = r.whole()
     assert whole["states"] == {"kept": MANY} and "note" not in whole, "the shards left were not read afterwards: %s" % whole
     assert whole["reads"] == first["reads"], "the whole answer is another one than when nothing was left"
+
+os.remove(HOME + "/scores")
+with Reader(WAIT_S="0.2") as r:  # its time is up in the midst of a pass, or before the first
+    t = time.monotonic()
+    late = r.run(QUESTION)
+    assert time.monotonic() - t < 5 and sum(late["states"].values()) == MANY, late
+    assert r.whole()["reads"] == first["reads"], "the whole answer is another one after a pass was left"
 print("reader: ok")

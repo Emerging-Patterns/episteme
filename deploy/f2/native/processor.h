@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <algorithm>
 
 #define __host__
@@ -48,14 +49,19 @@ struct Kept {
 
 // ---------------------------------------------------------------- a call that gives way
 
-/* A shard's first reading takes the processor most of a minute, and a question that comes meanwhile must not wait for it.
-   A thread names a number to watch (f2_yield), and from then on its calls are left at the next kernel or product once
-   that is not 0: they fail, whatever they had made is given back, and may be made again */
+/* A shard's first reading takes the processor half a minute, and a question that comes meanwhile must not wait for it;
+   nor must one wait for a pass of its own that the machine has no time for. A thread names a number to watch and a time
+   (f2_yield, CLOCK_MONOTONIC's seconds), and from then on its calls are left at the next kernel or product once that is
+   not 0 or that time has come: they fail, whatever they had made is given back, and may be made again */
 struct GaveWay {};
 static thread_local const int *WATCHED = nullptr;
-extern "C" void f2_yield(const int *busy) { WATCHED = busy; }
+static thread_local double UNTIL = INFINITY;
+extern "C" void f2_yield(const int *busy, double until) { WATCHED = busy, UNTIL = until; }
 static __forceinline__ void go_on() {
-    if (WATCHED && __atomic_load_n(WATCHED, __ATOMIC_RELAXED) && !omp_in_parallel()) throw GaveWay();
+    if ((!WATCHED && UNTIL == INFINITY) || omp_in_parallel()) return;
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (now.tv_sec + now.tv_nsec * 1e-9 > UNTIL || (WATCHED && __atomic_load_n(WATCHED, __ATOMIC_RELAXED))) throw GaveWay();
 }
 template <class F> static bool tried(F &call) {
     try {

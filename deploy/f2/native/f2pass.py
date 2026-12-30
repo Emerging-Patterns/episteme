@@ -11,7 +11,7 @@ file, the book states are coded by, and the unpacked states themselves. A
 packed state is one run of bytes (Head says its layout; f2pass.h, the
 whole of it): a file's, the host's, the same. Its calls take plain ints,
 bytes and ctypes arrays, so this module needs no tensor library."""
-import array, ctypes, mmap, os
+import array, ctypes, math, mmap, os
 
 ABI = 14  # what f2pass.h calls F2_ABI: the calls' meaning and a packed state's layout
 
@@ -137,12 +137,13 @@ def memory(n):
     return memoryview(mmap.mmap(-1, n, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS))
 
 
-def give_way(busy):
+def give_way(busy=None, until=math.inf):
     """from now on this thread's calls fail as soon as busy, a ctypes array
-    of an int, is not 0: for work a question must not wait for. The
-    processor's library alone; a card is through with any call in a second"""
-    LIB.f2_yield.argtypes, LIB.f2_yield.restype = [INTS], None
-    LIB.f2_yield(busy)
+    of an int, is not 0, or it is until (time.monotonic): for work that a
+    question must not wait for. The processor's library alone; a card is
+    through with any call in a second"""
+    LIB.f2_yield.argtypes, LIB.f2_yield.restype = [INTS, ctypes.c_double], None
+    LIB.f2_yield(busy, until)
 
 
 class NoRoom(RuntimeError):
