@@ -97,6 +97,17 @@ No state is kept in memory (CACHE_GB and RAM_GB 0): the system's cache has the
 files, unpacking one takes longer than reading it, and the process stays
 under 4 GB.
 
+It can stand in for a reader on a card, over the same store and states, for
+when that one is stopped or its card is lent: F2_FIRST is the other's URL,
+and config.json's pool names both. While the other answers its /health this
+one refuses what it is asked with 503, so that episteme passes it over, and
+does nothing between questions either. The scores the other has kept it
+reads and uses, also those of another version of this code as long as they
+mean the same (given), so a question asked again and again is answered at
+once by either. Its own go to a file beside them, F2_SCORES with .cpu after
+it, which the other never reads. The states it makes are those the other
+would make, but for the last digits, and are kept under the same names.
+
 The ranking fuses two scores of each paragraph: BM25 (k1 1.2, b 0.75,
 lowercase words, light suffix stemming), and the attention score minus the
 same score for the question "N/A", over sqrt(paragraph characters). Each is
@@ -250,7 +261,7 @@ the tier varies.
 env: EPISTEME_HOME, PORT (18112), F2_DEVICE (cuda, or cpu with no card), THREADS (without a card: a quarter of those there are),
 WARM (1), BUDGET (32000), SHARD_BUDGET (120), CACHE_GB (7; without a card 0), GIVE_GB (1), RETRY_S (600), WAIT_S (45; without a card 10), ENOUGH (96; without a card 16), RAM_GB (24; without a card 0), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8; without a card 4), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
 F2_STATES ($EPISTEME_HOME/f2/states), F2_SCORES ($EPISTEME_HOME/f2/scores.f2), F2_BOOK ($EPISTEME_HOME/f2/book.f2),
-F2_TAIL (none).
+F2_TAIL (none), F2_FIRST (none).
 
 With F2_TAIL, a safetensors file of attention projections under the model's
 own names, a question's tail pass uses those projections in place of the
@@ -260,7 +271,7 @@ file, and it may be given, changed or taken away over a store as it stands;
 a shard's word null and a kept score are tail passes' numbers and are made
 again under it (their names and what made them take the file's bytes).
 """
-import array, collections, copy, ctypes, difflib, hashlib, itertools, json, math, os, random, re, signal, struct, sys, threading, time, traceback
+import array, collections, copy, ctypes, difflib, hashlib, http.client, itertools, json, math, os, random, re, signal, struct, sys, threading, time, traceback, urllib.request
 from multiprocessing.pool import ThreadPool
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -309,7 +320,9 @@ SHARD = float(os.environ.get("SHARD", "0.2"))
 REPEAT = float(os.environ.get("REPEAT", "0.98"))
 REPEAT_WORDS = int(os.environ.get("REPEAT_WORDS", "6"))
 STATES_DIR, WN_DIR = names.STATES_DIR, names.WN_DIR
-SCORES_PATH = os.environ.get("F2_SCORES") or store.HOME + "/f2/scores.f2"
+CARDS_PATH = os.environ.get("F2_SCORES") or store.HOME + "/f2/scores.f2"  # where a reader on a card keeps its scores
+SCORES_PATH = CARDS_PATH if CARD else CARDS_PATH + ".cpu"
+FIRST = os.environ.get("F2_FIRST", "").rstrip("/")  # the URL of the reader that this one stands in for
 WARM = int(os.environ.get("WARM", "1"))
 CHARS_PER_TOKEN = 2.55
 GPU = threading.Lock()  # the model, the state tiers, ASKING and STAGED: held for one pass at a time
@@ -798,12 +811,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = hashlib.sha1(b"".join(open(os.path.join(HERE, f), "rb").read() for f in ("f2serve.py", "model.py"))).hexdigest()
 
 
+SCORED = 1  # raised when a score is made in another way: what tells a reader without a card that a card's scores are not like its own
+
+
 def made_by():
     """what a kept score depends on besides the shard's text and the
-    question: the model, the nulls, this reader's code as it was read when
-    the process began, and what runs its tail passes (a change to how a
-    score is made must not find the scores the old code made)"""
-    return [model.VERSION, WORDNULLS, NULL, CODE, model.by(), names.TAIL_ID]
+    question: what it means (the model, the nulls, the tail's weights and
+    how it is made of them), this reader's code as it was read when the
+    process began, and what runs its tail passes (a change to how a score is
+    made must not find the scores the old code made)"""
+    return [[model.VERSION, WORDNULLS, NULL, names.TAIL_ID, SCORED], CODE, model.by()]
 
 
 KEPT = b"F2SCORE1"  # the kept scores' file opens with it
@@ -867,6 +884,14 @@ def kept_scores(path):
     return said, flat
 
 
+def last_first(said, flat):
+    """each score that keep wrote, with its key, the last asked first"""
+    at = len(flat)
+    for k, n in zip(reversed(said["keys"]), reversed(said["lens"])):
+        at -= n
+        yield tuple(k), flat[at:at + n]
+
+
 def recall(path):
     """the scores kept at path taken into SCORES, as asked before those that
     are there; how many it holds then. A file that is missing, empty, or not
@@ -881,14 +906,38 @@ def recall(path):
         said = {}
     with META:
         if said.get("by") == made_by():
-            at = len(flat)
-            for k, n in zip(reversed(said["keys"]), reversed(said["lens"])):
-                at -= n
-                if tuple(k) not in SCORES and len(SCORES) < SCORES_MAX:
-                    SCORES[tuple(k)] = flat[at:at + n]
-                    SCORES.move_to_end(tuple(k), last=False)
+            for k, score in last_first(said, flat):
+                if k not in SCORES and len(SCORES) < SCORES_MAX:
+                    SCORES[k] = score
+                    SCORES.move_to_end(k, last=False)
         RECALLED[0] = True
         return len(SCORES)
+
+
+GIVEN = [None, {}]  # a card's scores as given read them last: which file that was, and what it holds
+
+
+def given():
+    """the scores that a reader on a card keeps in CARDS_PATH, for one
+    without a card, which takes them before its own. Read again when the
+    file has changed, and never written. A reader of another version may have
+    made them, as long as they mean the same (made_by): two readers are not
+    always started anew at once, and with CODE compared every change of a
+    line would leave this one without them until the other has made all of
+    them again. A file that is missing or can't be used gives none, and is
+    that reader's to deal with"""
+    try:
+        st = os.stat(CARDS_PATH)
+        stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+        if stamp != GIVEN[0]:
+            said, flat = kept_scores(CARDS_PATH) or ({"by": None}, None)
+            GIVEN[:] = stamp, dict(last_first(said, flat)) if said["by"] and said["by"][0] == made_by()[0] else {}
+    except FileNotFoundError:
+        GIVEN[:] = None, {}
+    except (OSError, ValueError, LookupError, TypeError) as e:
+        print("the card's kept scores are not used: %s" % e, flush=True)
+        GIVEN[:] = None, {}
+    return GIVEN[1]
 
 
 def lately(path):
@@ -1087,10 +1136,15 @@ class Run:
         tier = lambda k: 0 if k in STATES.gpu else 1 if STATES.ready(k) else 2
         self.q, self.many, self.got = q, len(self.shards) > 1, {}
         with META:
+            cards = {} if CARD else given()
             for i, k in enumerate(self.keys):
-                if (k, q, self.many) in SCORES:
-                    SCORES.move_to_end((k, q, self.many))
-                    self.got[i] = SCORES[(k, q, self.many)]
+                asked = k, q, self.many
+                if asked in cards and len(cards[asked]) == len(self.shards[i]["spans"]):
+                    self.got[i] = cards[asked]
+                    self.came["kept"] += 1
+                elif asked in SCORES:
+                    SCORES.move_to_end(asked)
+                    self.got[i] = SCORES[asked]
                     self.came["kept"] += 1
                 elif time.time() - FULL.get(k, -RETRY) < RETRY:
                     self.got[i] = None
@@ -1448,6 +1502,29 @@ def answer_named(source, n, question):
     return None if sh is None else Run([sh]).pick(question, SHARD_BUDGET)[key_of(sh)]
 
 
+def aside():
+    """whether the reader this one stands in for answers, and so has the
+    questions to itself"""
+    try:
+        with urllib.request.urlopen(FIRST + "/health", timeout=2) as answer:
+            return answer.status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def standing_aside(there, every=5):
+    """BUSY kept above 0 while the reader this one stands in for answers
+    (there: whether it did, and BUSY counts it), as if a run were being
+    scored: so what is done between questions (catch_up, rewarm) is done by
+    one of the two, since both keep their states in one directory"""
+    while True:
+        time.sleep(every)
+        if aside() != there:
+            there = not there
+            with META:
+                BUSY[0] += 1 if there else -1
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1464,6 +1541,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
+            if FIRST and aside():
+                return self.send(503, {"error": "the reader at %s answers: ask it" % FIRST})
             self.send(200, {"status": "ok"})
         elif self.path == "/stats":
             self.send(200, {"gpu_states": len(STATES.gpu), "gpu_gb": STATES.gpu_b / 1e9,
@@ -1474,6 +1553,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, {"error": "not found"})
 
     def do_POST(self):
+        if FIRST and aside():
+            self.body()
+            return self.send(503, {"error": "the reader at %s answers: ask it" % FIRST})
         try:
             if self.path == "/v1/episteme/run":
                 req, t = self.body(), time.time()
@@ -1537,6 +1619,10 @@ if __name__ == "__main__":
     except OSError as e:
         had = "no kept scores (%s; none are written until it is read)" % e
     threading.Thread(target=keeper, args=(SCORES_PATH,), daemon=True).start()
+    if FIRST:
+        BUSY[0] = int(aside())
+        print("standing in for the reader at %s, which %s" % (FIRST, "answers" if BUSY[0] else "does not answer"), flush=True)
+        threading.Thread(target=standing_aside, args=(BUSY[0] > 0,), daemon=True).start()
     if WARM and RAM_BYTES > 0:
         threading.Thread(target=rewarming, args=(SCORES_PATH,), daemon=True).start()
     signal.signal(signal.SIGTERM, stop)

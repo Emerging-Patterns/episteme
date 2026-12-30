@@ -8,9 +8,11 @@ the same with their states coded by a book. A kept state has to answer as the
 reading that made it did, and without a card a question that finds shards
 nobody has read has to be answered at once by their words, say how many, and
 have them read afterwards, by calls that give way to the next question. A
-question has its answer when its time is up, whatever a pass does.
+question has its answer when its time is up, whatever a pass does. And a
+reader that stands in for another has to refuse and to rest while that one
+answers, and to use the scores that one kept without touching their file.
 usage: reader.py"""
-import array, ctypes, json, os, random, socket, struct, subprocess, sys, tempfile, time, urllib.request
+import array, ctypes, http.server, json, os, random, socket, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MANY, QUESTION = 5, "where does the amber river meet the stone jetty?"
@@ -136,11 +138,12 @@ class Reader:
             self.port = s.getsockname()[1]
         self.log = open(HOME + "/log", "w+")
         self.of = subprocess.Popen([sys.executable, HERE + "/../deploy/f2/f2serve.py"], env=dict(os.environ, PORT=str(self.port), **env), stdout=self.log, stderr=self.log)
+        self.path = env.get("F2_FIRST") and "/stats" or "/health"  # what answers as soon as it has started
 
     def __enter__(self):
         for _ in range(1200):
             try:
-                self.asked("/health")
+                self.asked(self.path)
                 return self
             except OSError:
                 assert self.of.poll() is None, self.said()
@@ -162,6 +165,18 @@ class Reader:
 
     def run(self, question):
         return self.asked("/v1/episteme/run", {"question": question, "shards": [{"source": "s", "n": i} for i in range(1, MANY + 1)]})
+
+    def refuses(self):
+        """whether it answers neither its health nor a question"""
+        no = 0
+        for ask in lambda: self.asked("/health"), lambda: self.run(QUESTION):
+            try:
+                ask()
+            except urllib.error.HTTPError as e:
+                assert e.code == 503, e
+                no += 1
+        assert no != 1, "it refuses one of the two"
+        return no == 2
 
     def whole(self):
         """the answer once what the question left is read"""
@@ -191,13 +206,14 @@ for coded, by in ("/no/book", 0.02), (HOME + "/book", 0.05):
 with Reader(WAIT_S="0") as r:  # a question that waits for every shard, each read for the first time
     first = r.run(QUESTION)
     assert first["states"] == {"prefill": MANY} and first["ranked"], first
-os.remove(HOME + "/scores")
+SCORED = HOME + "/scores" + (".cpu" if os.environ["F2_DEVICE"] == "cpu" else "")
+os.remove(SCORED)
 kept = sorted(f for f in os.listdir(HOME + "/states") if not f.endswith(".wn.f2"))
 assert len(kept) == MANY, kept
 with Reader(WAIT_S="0") as r:
     again = r.run(QUESTION)
     assert again["states"] == {"disk": MANY} and again["reads"] == first["reads"], "a kept state answers otherwise than the reading that made it: %s" % again["states"]
-os.remove(HOME + "/scores")
+os.remove(SCORED)
 for f in kept[:2]:
     os.remove(HOME + "/states/" + f)
 with Reader() as r:
@@ -210,10 +226,72 @@ with Reader() as r:
     assert whole["states"] == {"kept": MANY} and "note" not in whole, "the shards left were not read afterwards: %s" % whole
     assert whole["reads"] == first["reads"], "the whole answer is another one than when nothing was left"
 
-os.remove(HOME + "/scores")
+os.remove(SCORED)
 with Reader(WAIT_S="0.2") as r:  # its time is up in the midst of a pass, or before the first
     t = time.monotonic()
     late = r.run(QUESTION)
     assert time.monotonic() - t < 5 and sum(late["states"].values()) == MANY, late
     assert r.whole()["reads"] == first["reads"], "the whole answer is another one after a pass was left"
+
+
+class First(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
+
+
+def first_up(port=0):
+    """a server in the place of the reader that has a card, which answers its health and nothing else"""
+    up = http.server.ThreadingHTTPServer(("127.0.0.1", port), First)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    return up
+
+
+# the scores that a reader on a card kept, of another version: this one's own with the shards' paragraphs the other way round
+def scores(said, flat):
+    """a file of kept scores (f2serve.keep)"""
+    head = json.dumps(said).encode()
+    return b"F2SCORE1" + struct.pack("<Q", len(head)) + head + flat.tobytes()
+
+
+raw = open(SCORED, "rb").read()
+n = struct.unpack_from("<Q", raw, 8)[0]
+said, flat, turned = json.loads(raw[16:16 + n]), array.array("f", raw[16 + n:]), array.array("f")
+for lens in said["lens"]:
+    turned.extend(reversed(flat[len(turned):len(turned) + lens]))
+with open(SCORED, "wb") as f:  # its own are of another question: the shards whose states it reads back into memory
+    f.write(scores(dict(said, keys=[[k, "what is a fable?", many] for k, _, many in said["keys"]]), flat))
+said["by"][1:] = "another version", "a card"
+import names
+
+os.remove(names.state(said["keys"][0][0]))
+said["keys"], said["lens"], turned = said["keys"][1:], said["lens"][1:], turned[said["lens"][0]:]  # but for one shard, which nobody has read
+card = scores(said, turned)
+with open(HOME + "/scores", "wb") as f:
+    f.write(card)
+up = first_up()
+with Reader(F2_FIRST="http://127.0.0.1:%d/" % up.server_port, RAM_GB="1", WARM="1") as r:
+    assert r.refuses(), "it answers beside the reader it stands in for"
+    time.sleep(1)
+    assert r.asked("/stats")["ram_states"] == 0, "it reads states beside the reader it stands in for"
+    up.shutdown()
+    up.server_close()
+    theirs = r.run(QUESTION)
+    assert theirs["states"] == {"kept": MANY - 1, "late": 1} and theirs["reads"] != first["reads"], "the scores the other reader kept are not used: %s" % theirs
+    up = first_up(up.server_port)
+    assert r.refuses(), "it goes on beside the reader it stands in for"
+    up.shutdown()
+    up.server_close()
+    assert not r.refuses() and r.whole()["states"] == {"kept": MANY}
+    for _ in range(300):
+        if r.asked("/stats")["ram_states"]:
+            break
+        time.sleep(0.1)
+    assert r.asked("/stats")["ram_states"], "nothing is read back once the other reader is gone"
+assert open(HOME + "/scores", "rb").read() == card, "the other reader's scores were written over"
+with open(SCORED, "rb") as f:
+    assert f.read().count(QUESTION.encode()) == 1, "the other reader's scores are kept as its own"
 print("reader: ok")
