@@ -12,7 +12,7 @@ question has its answer when its time is up, whatever a pass does. And a
 reader that stands in for another has to refuse and to rest while that one
 answers, and to use the scores that one kept without touching their file.
 usage: reader.py"""
-import array, ctypes, http.server, json, os, random, socket, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import array, ctypes, http.server, json, os, random, socket, statistics, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MANY, QUESTION = 5, "where does the amber river meet the stone jetty?"
@@ -59,6 +59,9 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 
 WORDS = "amber basil cedar delta ember fable grove haven ivory jetty knoll larch maple north olive pearl quill river stone tidal umber vivid wheat yield".split()
 SCORES = [[0.153, 0.2126, 0.07859, 0.3021, 0.08228], [0.09555, 0.2837, 0.1775]]
+# f2serve.SCORED, and the scores the reader keeps of the shards for the question with that number: less their nulls and over their lengths
+MEANT = 1, [[-0.0103, -0.0108, -0.00645, -0.0147, -0.00752], [-0.00852, -0.0127, -0.0141], [-0.00963, -0.00746, -0.0045, -0.00977, -0.0112, -0.0109], [-0.00846, -0.0153],
+            [-0.00867, -0.00803, -0.00969, -0.0129, -0.00768]]
 RND = random.Random(11)
 SIGNED = bytes(0x3C | i & 0x80 for i in range(256))  # a bf16's upper byte: with any lower one, 0.008 to 0.031 of either sign
 
@@ -200,13 +203,31 @@ def near(what, a, b, by):
 
 for coded, by in ("/no/book", 0.02), (HOME + "/book", 0.05):
     alone, beside = json.loads(subprocess.run([sys.executable, __file__, "scores"], env=dict(os.environ, F2_BOOK=coded), stdout=subprocess.PIPE, check=True).stdout)
-    near("two shards' scores", alone, SCORES, by)
+    near("raise SCORED in f2serve.py if a score is to be made in another way: two shards' scores", alone, SCORES, by)
     near("a question's scores beside another's", beside, alone, 0.02)
 
 with Reader(WAIT_S="0") as r:  # a question that waits for every shard, each read for the first time
     first = r.run(QUESTION)
     assert first["states"] == {"prefill": MANY} and first["ranked"], first
 SCORED = HOME + "/scores" + (".cpu" if os.environ["F2_DEVICE"] == "cpu" else "")
+
+
+def wrote():
+    """what the reader kept when it was stopped (f2serve.keep): what it said, and the scores end to end"""
+    raw = open(SCORED, "rb").read()
+    n = struct.unpack_from("<Q", raw, 8)[0]
+    return json.loads(raw[16:16 + n]), array.array("f", raw[16 + n:])
+
+
+import names, store
+
+said, flat = wrote()
+of = {k: [flat.pop(0) for _ in range(n)] for (k, _, _), n in zip(said["keys"], said["lens"])}
+now = said["by"][0][-1], [[float("%.3g" % x) for x in of[names.key(store.Store().shard("s", i)["text"])]] for i in range(1, MANY + 1)]
+before, after = ([x for row in rows for x in row] for _, rows in (MEANT, now))
+moved = len(before) != len(after) or max(abs(x - y) for x, y in zip(before, after)) > 0.1 * statistics.pstdev(before)
+assert not moved or now[0] != MEANT[0], "a score is made in another way than the scores kept as SCORED %d were: raise SCORED in f2serve.py" % now[0]
+assert not moved and now[0] == MEANT[0], "with SCORED raised, MEANT is now %s, %s" % now
 os.remove(SCORED)
 kept = sorted(f for f in os.listdir(HOME + "/states") if not f.endswith(".wn.f2"))
 assert len(kept) == MANY, kept
@@ -257,16 +278,12 @@ def scores(said, flat):
     return b"F2SCORE1" + struct.pack("<Q", len(head)) + head + flat.tobytes()
 
 
-raw = open(SCORED, "rb").read()
-n = struct.unpack_from("<Q", raw, 8)[0]
-said, flat, turned = json.loads(raw[16:16 + n]), array.array("f", raw[16 + n:]), array.array("f")
+(said, flat), turned = wrote(), array.array("f")
 for lens in said["lens"]:
     turned.extend(reversed(flat[len(turned):len(turned) + lens]))
 with open(SCORED, "wb") as f:  # its own are of another question: the shards whose states it reads back into memory
     f.write(scores(dict(said, keys=[[k, "what is a fable?", many] for k, _, many in said["keys"]]), flat))
 said["by"][1:] = "another version", "a card"
-import names
-
 os.remove(names.state(said["keys"][0][0]))
 said["keys"], said["lens"], turned = said["keys"][1:], said["lens"][1:], turned[said["lens"][0]:]  # but for one shard, which nobody has read
 card = scores(said, turned)

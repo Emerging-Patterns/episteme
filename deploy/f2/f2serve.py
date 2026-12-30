@@ -811,7 +811,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = hashlib.sha1(b"".join(open(os.path.join(HERE, f), "rb").read() for f in ("f2serve.py", "model.py"))).hexdigest()
 
 
-SCORED = 1  # raised when a score is made in another way: what tells a reader without a card that a card's scores are not like its own
+SCORED = 1  # raised when a score is made in another way (tests/reader.py asks for it): tells a reader without a card that a card's scores are not like its own
 
 
 def made_by():
