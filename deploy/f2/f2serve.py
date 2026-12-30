@@ -84,10 +84,11 @@ every shard.
 Without a card the processor runs the model (F2_DEVICE), on THREADS threads:
 the same library's source, built for it, over the same kept states, and the
 scores differ from a card's by a thousandth of their deviation at the median.
-It scores two to seven kept shards a second where a card is held
+It scores two to twelve kept shards a second where a card is held
 up by the disk alone, so ENOUGH is 16 there: over 292 judged questions the
 likeliest 16 already held 261 of the 265 that a whole reading has among the
-first ten paragraphs, where the words alone held 208. WAIT_S is 10 there, and
+first ten paragraphs, where the words alone held 208. WAIT_S is 10 there (in
+which some 90 shards were read for those questions, and 263 held), and
 a pass that is not through by then is left as it stands: on a busy machine
 one now and then took ten times as long as the others. A shard with no state
 takes it half a minute: a question never waits for one (WAIT_S 0 apart), has
