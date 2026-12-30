@@ -96,8 +96,8 @@ at a low priority and dropped, to be made again, as soon as a question comes.
 No state is kept in memory (CACHE_GB and RAM_GB 0): the system's cache has the
 files, and unpacking one takes longer than reading it. The process has 2.2 GB
 at its start and stays under 4 after many questions (0.7 of it the model's
-file, which the system can take back), with fewer texts kept (SHARDS_MAX
-1024) and what malloc has free handed back every few seconds (trim).
+file, which the system can take back): what malloc has free is handed back
+every few seconds (trim).
 
 It can stand in for a reader on a card, over the same store and states, for
 when that one is stopped or its card is lent: F2_FIRST is the other's URL,
@@ -222,7 +222,7 @@ pass takes.
 
 What a question needs of its shards that does not depend on the question is
 kept from one question to the next: the shards as read from the store
-(SHARDS_MAX of them, each while its file stays as it was), each with what
+(SHARDS_MAX of them, or all of a bigger run's, each while its file stays as it was), each with what
 BM25 counts of it (bm25.py), and the paragraphs of the LOTS sets of shards
 asked about last.
 
@@ -261,7 +261,7 @@ memory is within MARGIN_GB of the limit, since what the process holds beyond
 the tier varies.
 
 env: EPISTEME_HOME, PORT (18112), F2_DEVICE (cuda, or cpu with no card), THREADS (without a card: a quarter of those there are),
-WARM (1), BUDGET (32000), SHARD_BUDGET (120), CACHE_GB (7; without a card 0), GIVE_GB (1), RETRY_S (600), WAIT_S (45; without a card 10), ENOUGH (96; without a card 16), RAM_GB (24; without a card 0), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096; without a card 1024), LOTS (4), SCORES (65536), BATCH (8; without a card 4), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
+WARM (1), BUDGET (32000), SHARD_BUDGET (120), CACHE_GB (7; without a card 0), GIVE_GB (1), RETRY_S (600), WAIT_S (45; without a card 10), ENOUGH (96; without a card 16), RAM_GB (24; without a card 0), HEADROOM_GB (8), MARGIN_GB (2), SAVES (4), AHEAD (8), SLABS (12), SLAB_MB (64), SHARDS_MAX (4096), LOTS (4), SCORES (65536), BATCH (8; without a card 4), PASS (768), WEIGHT (0.3), NEIGHBOUR (0.4), FLOOR (0.001), SHARD (0.2), REPEAT (0.98), REPEAT_WORDS (6), F2_MODEL ($EPISTEME_HOME/f2/qwen08),
 F2_STATES ($EPISTEME_HOME/f2/states), F2_SCORES ($EPISTEME_HOME/f2/scores.f2), F2_BOOK ($EPISTEME_HOME/f2/book.f2),
 F2_TAIL (none), F2_FIRST (none).
 
@@ -325,8 +325,6 @@ STATES_DIR, WN_DIR = names.STATES_DIR, names.WN_DIR
 CARDS_PATH = os.environ.get("F2_SCORES") or store.HOME + "/f2/scores.f2"  # where a reader on a card keeps its scores
 SCORES_PATH = CARDS_PATH if CARD else CARDS_PATH + ".cpu"
 FIRST = os.environ.get("F2_FIRST", "").rstrip("/")  # the URL of the reader that this one stands in for
-if not CARD:
-    store.KEPT = int(os.environ.get("SHARDS_MAX", "1024"))  # texts take memory too: 0.6 GB for the 4096 of a reader with a card
 WARM = int(os.environ.get("WARM", "1"))
 CHARS_PER_TOKEN = 2.55
 GPU = threading.Lock()  # the model, the state tiers, ASKING and STAGED: held for one pass at a time

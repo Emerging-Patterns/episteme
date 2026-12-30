@@ -67,7 +67,9 @@ class Store:
     two a source, minutes on a hard disk whatever the question's size.
     The KEPT shards read last are kept as read while their files stay as
     they were (inode, size and time of change; a shard that changed is a new
-    file, and the old one is there until it is written): a source is asked
+    file, and the old one is there until it is written), and more when a run
+    has more (ahead), which would drop each of its own just before the next
+    question of them wants it: a source is asked
     about again and again, and reading its files each time was a quarter of a second of a
     question over seven hundred shards. A caller may add to a shard it is
     given what it works out of it, and changes nothing that is there"""
@@ -75,6 +77,7 @@ class Store:
     def __init__(self):
         self.root = None  # shard_dir() as last read: read again for a shard it lacks, the settings may have changed
         self.kept = collections.OrderedDict()  # path -> ((inode, size, time of change), the shard as read)
+        self.most = KEPT  # how many are kept: KEPT, or all of the last run's
 
     def files(self, source, n):
         """where the source's shard numbered n may lie: its frozen <n>.json, else its open tail"""
@@ -88,6 +91,7 @@ class Store:
         none waited for. Asked for all at once, the disk reads them in the
         order they lie, those side by side in one go, while they are taken
         one by one after this (at)"""
+        self.most = max(KEPT, len(shards))
         for paths in shards:
             for p in paths:
                 if p in self.kept:
@@ -128,7 +132,7 @@ class Store:
         stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
         if self.kept.get(path, (None,))[0] != stamp:
             self.kept[path] = (stamp, read(path))
-            while len(self.kept) > KEPT:
+            while len(self.kept) > self.most:
                 self.kept.popitem(last=False)
         self.kept.move_to_end(path)
         return self.kept[path][1]

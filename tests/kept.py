@@ -110,6 +110,17 @@ assert (now.st_size, now.st_mtime_ns) == (st.st_size, st.st_mtime_ns), "the test
 assert "newer text 2" in STORE.shard("s", 2)["text"], "the reader kept a replaced shard"
 look("replaced at the same size, its time set back", 1)
 
+few, store.KEPT = store.KEPT, 2  # a run over more shards than are kept has each read once, not again for its next question
+run, big = [("s", i) for i in range(1, 6)], store.Store()
+for reads in 5, 0:
+    del READ[:]
+    big.ahead([big.files(*nm) for nm in run])
+    assert all(big.shard(*nm) for nm in run) and len(READ) == reads, "%d files read, not %d" % (len(READ), reads)
+big.ahead([big.files("t", 1)])
+big.shard("t", 1)
+assert len(big.kept) == 2, "a big run's shards are kept after it: %d" % len(big.kept)
+store.KEPT = few
+
 p, st = path("s", 3), os.stat(path("s", 3))
 with open(p, "r+") as f:
     was = f.read()
