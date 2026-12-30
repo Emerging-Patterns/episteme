@@ -1,6 +1,6 @@
 # episteme
 
-Summary-less RAG in [Bend 2](https://github.com/bendlang/bend): retrieval returns verbatim, cited source paragraphs picked by small local reader models, with no embeddings and no generated summaries.
+Summary-less RAG for [Bend 2](https://github.com/bendlang/bend): retrieve relevant records without summaries or embeddings.
 
 See [docs/reference.md](docs/reference.md) for the record schema, reader setup, and full command reference.
 
