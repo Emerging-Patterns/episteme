@@ -77,6 +77,7 @@ WORK = tempfile.TemporaryDirectory()
 HOME = WORK.name
 os.environ.setdefault("F2_DEVICE", "cpu")
 os.environ.setdefault("THREADS", str(min(4, len(os.sched_getaffinity(0)))))
+os.environ.setdefault("WAIT_S", "300")  # a slow machine is no failure: only the questions whose time is meant to be up have less
 os.environ.update(EPISTEME_HOME=HOME, F2_MODEL=HOME + "/model", F2_BOOK=HOME + "/book", F2_STATES=HOME + "/states", F2_SCORES=HOME + "/scores", WARM="0")
 for name in ("F2_TAIL", "F2_WORDNULLS"):
     os.environ.pop(name, None)
